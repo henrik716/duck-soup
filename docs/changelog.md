@@ -44,6 +44,12 @@ next to the editor's name show the version you're running.
   files fresh, as before. See [CLI](reference/cli.md#duck-soup-run). (1.8.4; released as
   1.8.5)
 
+**Sources**
+
+- A PostGIS table whose geometry column DuckDB reads as a geometry, not as text, previews and
+  runs again. Before, it failed with *No function matches … `ST_GeomFromHEXWKB(GEOMETRY(…))`*.
+  The geometry takes its CRS from the source's `crs`, as with every other source. (1.8.7)
+
 **Releases**
 
 - A release tag whose version differs from the package's (`v1.8.4` on a commit still at

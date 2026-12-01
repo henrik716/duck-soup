@@ -144,10 +144,18 @@ def read_expr(
         if not geom_col:
             return base
         g = _sql_ident(geom_col)
-        # The postgres extension doesn't recognize PostGIS's `geometry` type, so it comes
-        # through as VARCHAR hex-EWKB text (PostGIS's default text output for that column) —
-        # ST_GeomFromHEXWKB parses that directly, same as the xlsx/csv geom_field branch below.
-        geom = f"CASE WHEN {g} IS NULL THEN NULL ELSE TRY(ST_GeomFromHEXWKB({g})) END"
+        gtype = str(con.execute(f"DESCRIBE SELECT {g} FROM {base}").fetchone()[1])
+        if gtype.startswith("GEOMETRY"):
+            # DuckDB 1.5+ with spatial loaded maps PostGIS's `geometry` to a CRS-typed
+            # GEOMETRY('EPSG:<srid>'). Cast to plain GEOMETRY: the CRS is handled by the
+            # source's `crs` like every other source's, and a CRS-typed column would carry
+            # the table's SRID into the chain even when the source's `crs` says otherwise.
+            geom = f"CAST({g} AS GEOMETRY)"
+        else:
+            # Older versions don't recognize the type, so it comes through as VARCHAR
+            # hex-EWKB text (PostGIS's default text output for that column) — parsed the
+            # same way as the xlsx/csv geom_field branch below.
+            geom = f"CASE WHEN {g} IS NULL THEN NULL ELSE TRY(ST_GeomFromHEXWKB({g})) END"
         return alias_geom(base, geom_col, geom)
 
     if fmt == "json":

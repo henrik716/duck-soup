@@ -226,8 +226,9 @@ A file-based source (`gpkg`, `geojson`, `shp`, `flatgeobuf`, `gml`, `fgdb`, `csv
   crs: EPSG:32631
 ```
 
-Read via DuckDB's `postgres` extension (`ATTACH … TYPE postgres`), not GDAL. Geometry comes back
-as hex EWKB and is parsed automatically.
+Read via DuckDB's `postgres` extension (`ATTACH … TYPE postgres`), not GDAL. The PostGIS geometry
+column becomes `geom` automatically, whether the extension hands it over as a geometry or as hex
+EWKB text.
 
 !!! warning
     The connection string, password included, is stored in the YAML. Don't commit pipelines
