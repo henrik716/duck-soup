@@ -52,8 +52,9 @@ pip install -e ".[test]"                            # install with pytest + http
 pytest -v                                           # backend test suite (tests/)
 ```
 
-GitHub Actions (`.github/workflows/ci.yml`) runs on every push/PR: a `backend` job (`pytest`)
-and a `frontend` job (`npm test`, then `npm run build`, i.e. `tsc --noEmit` + `vite build`).
+GitHub Actions (`.github/workflows/ci.yml`) runs on every push/PR: a `backend` job (`pytest`,
+with a PostGIS service container seeded from `tests/postgis_seed.sql` for the postgres source
+tests, which are skipped locally unless `DUCK_SOUP_TEST_PG_DSN` is set) and a `frontend` job (`npm test`, then `npm run build`, i.e. `tsc --noEmit` + `vite build`).
 Frontend unit tests are Vitest files next to their module (`src/<module>.test.ts`, run in Node,
 no DOM), so they suit pure modules like `expr-format.ts` and `expr-highlight.ts`; `tsc` type-checks
 them too, and Vite's build never includes them since nothing imports them.

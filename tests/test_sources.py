@@ -15,6 +15,7 @@ import pytest
 
 import duck_soup.sources as sources_mod
 from duck_soup.config import Source
+from duck_soup.derive import init_duckdb
 from duck_soup.sources import fetch_arcgis_rest, fetch_oapif, fetch_wfs, read_expr
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -266,17 +267,19 @@ def test_read_expr_postgres_without_connection_raises():
 
 
 # The tests below need a real PostGIS database to ATTACH to — there's no local-fixture-file
-# equivalent for a running database. Point DUCK_SOUP_TEST_PG_DSN at a libpq connection string
-# for a PostGIS instance with a table `duck_soup_test_pts(name text, geom geometry(Point, 4326))`
-# containing a row named 'Operahuset' to exercise them; they're skipped otherwise.
+# equivalent for a running database. CI runs them against a PostGIS service container seeded
+# with tests/postgis_seed.sql; locally, point DUCK_SOUP_TEST_PG_DSN at a libpq connection
+# string for a scratch PostGIS database seeded the same way. They're skipped otherwise.
 _PG_DSN = os.environ.get("DUCK_SOUP_TEST_PG_DSN")
 _pg_skip = pytest.mark.skipif(not _PG_DSN, reason="set DUCK_SOUP_TEST_PG_DSN to run postgres source tests")
 
 
 @pytest.fixture()
 def postgres_con():
+    # Set up like the engine's connections: with spatial loaded, the postgres extension
+    # hands PostGIS geometry over as GEOMETRY rather than text (the 1.8.7 fix).
     con = duckdb.connect()
-    con.execute("INSTALL postgres; LOAD postgres;")
+    init_duckdb(con)
     try:
         yield con
     finally:
@@ -293,6 +296,30 @@ def test_read_expr_postgres_reads_expected_rows_and_geometry(postgres_con):
 
     rows = postgres_con.execute(f"SELECT name FROM {read} WHERE name = 'Operahuset'").fetchall()
     assert len(rows) == 1
+
+
+@_pg_skip
+def test_read_expr_postgres_geometry_is_plain_geometry_with_its_coordinates(postgres_con):
+    # The geometry reaches the chain as plain GEOMETRY (the source's `crs` decides the CRS,
+    # not the column's SRID), with its coordinates intact and NULL kept NULL.
+    src = Source(id="pts", format="postgres", uri=_PG_DSN, layer="duck_soup_test_pts", crs="EPSG:4326")
+    read = read_expr(src, REPO_ROOT, con=postgres_con)
+    types = {r[0]: str(r[1]) for r in postgres_con.execute(f"DESCRIBE SELECT * FROM {read}").fetchall()}
+    assert types["geom"] == "GEOMETRY"
+    rows = dict(postgres_con.execute(f"SELECT name, ST_AsText(geom) FROM {read}").fetchall())
+    assert rows == {"Operahuset": "POINT (10.7525 59.9075)", "Nowhere": None}
+
+
+@_pg_skip
+def test_read_expr_postgres_schema_table_with_own_geometry_column_name(postgres_con):
+    # A schema-qualified table whose geometry column has its own name (like FKB's
+    # `senterlinje`) comes out with that column as `geom`, and the original name gone.
+    src = Source(id="tracks", format="postgres", uri=_PG_DSN, layer="duck_soup_test.tracks", crs="EPSG:25833")
+    read = read_expr(src, REPO_ROOT, con=postgres_con)
+    cols = [c[0] for c in postgres_con.execute(f"DESCRIBE SELECT * FROM {read}").fetchall()]
+    assert cols == ["id", "geom"]
+    wkt = postgres_con.execute(f"SELECT ST_AsText(geom) FROM {read}").fetchone()[0]
+    assert wkt == "LINESTRING (597000 6643000, 598000 6644000)"
 
 
 @_pg_skip

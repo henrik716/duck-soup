@@ -8,6 +8,22 @@ jobs:
   backend:
     name: Backend tests (pytest)
     runs-on: ubuntu-latest
+    # A PostGIS database for the postgres source tests in tests/test_sources.py, which
+    # are skipped unless DUCK_SOUP_TEST_PG_DSN is set.
+    services:
+      postgis:
+        image: postgis/postgis:16-3.4
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DUCK_SOUP_TEST_PG_DSN: postgresql://postgres:postgres@localhost:5432/postgres
     steps:
       - uses: actions/checkout@v4
 
@@ -29,6 +45,9 @@ jobs:
         with:
           path: ~/.duckdb/extensions
           key: duckdb-extensions-${{ runner.os }}-${{ hashFiles('pyproject.toml') }}
+
+      - name: Seed the PostGIS test tables
+        run: psql "$DUCK_SOUP_TEST_PG_DSN" -v ON_ERROR_STOP=1 -f tests/postgis_seed.sql
 
       - name: Run pytest
         run: pytest -v
