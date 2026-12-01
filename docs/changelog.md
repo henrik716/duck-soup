@@ -7,7 +7,7 @@ loads or what it writes are listed under **Upgrading** at the top of each sectio
 To upgrade, see [Install](getting-started/install.md); `duck-soup --version` and the badge
 next to the editor's name show the version you're running.
 
-## 1.8 — 2026-10-29 to 2026-11-02
+## 1.8 — 2026-10-29 to 2026-12-01
 
 **Editor**
 
@@ -33,6 +33,9 @@ next to the editor's name show the version you're running.
   … from 12 min ago*). Off by default, and remembered in the browser. See
   [Preview & run](editor/preview-and-run.md). (1.8.4; released as 1.8.5, since the 1.8.4
   tag went out on the 1.8.3 commit)
+- The mapping's **cast** list offers `FLOAT`, a 32-bit number with about 7 significant
+  digits. Typing it in already worked. `DOUBLE` is still the one for ordinary decimals. See
+  [Mapping](reference/mapping.md#cast). (1.8.6)
 
 **CLI**
 

@@ -69,7 +69,8 @@ export function mapRow(m: Partial<MapItem> = {}, syncFn: () => void, _plId = '0'
   const CAST_DESCRIPTIONS: Record<string, string> = {
     INTEGER: 'whole numbers up to about 2.1 billion',
     BIGINT: 'larger whole numbers (64-bit)',
-    DOUBLE: 'decimal numbers (1.5, not 1,5)',
+    DOUBLE: 'decimal numbers, 64-bit (1.5, not 1,5)',
+    FLOAT: 'decimal numbers, 32-bit (about 7 digits)',
     VARCHAR: 'text, e.g. codes with leading zeros',
     BOOLEAN: 'true/false, yes/no, 1/0',
     DATE: '2024-03-14 or 14.03.2024',

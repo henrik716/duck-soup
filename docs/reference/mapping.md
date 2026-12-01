@@ -38,9 +38,13 @@ written as `geom`, and `geom` can't be used as a `to`.
 
 ### `cast`
 
-Any item can add `cast: <SQL type>` (`INTEGER`, `DOUBLE`, `VARCHAR`, `BOOLEAN`, `DATE`,
-`TIMESTAMP`, …). It's applied as `TRY_CAST`, so a value that can't be converted becomes NULL
-instead of failing the run.
+Any item can add `cast: <SQL type>` (`INTEGER`, `DOUBLE`, `FLOAT`, `VARCHAR`, `BOOLEAN`,
+`DATE`, `TIMESTAMP`, …). It's applied as `TRY_CAST`, so a value that can't be converted
+becomes NULL instead of failing the run.
+
+`FLOAT` is a 32-bit number with about 7 significant digits: `0.1` is written as
+`0.10000000149011612` and `1234567.89` as `1234567.875`. Use `DOUBLE` for decimals unless the
+target schema asks for single precision.
 
 `DATE` and `TIMESTAMP` read ISO dates (`2024-03-14`, `2024-03-14 08:30:00`) and also
 day.month.year, optionally followed by a time (`14.03.2024`, `14.03.2024 08:30`,

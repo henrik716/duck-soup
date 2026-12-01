@@ -50,7 +50,8 @@ per output column:
 | `codelist` | opens the codelist panel | see below |
 
 **cast** wraps the value in `TRY_CAST(… AS type)`. The list offers `INTEGER`, `BIGINT`,
-`DOUBLE`, `VARCHAR`, `BOOLEAN`, `DATE` and `TIMESTAMP`, and you can type any other DuckDB type.
+`DOUBLE`, `FLOAT`, `VARCHAR`, `BOOLEAN`, `DATE` and `TIMESTAMP`, and you can type any other
+DuckDB type.
 Values that can't be cast become NULL rather than failing the run: `cast: DOUBLE` on
 `1 234,5` gives NULL, so use the expression builder's **Convert** snippet for numbers with a
 decimal comma. **— no cast —** at the top
