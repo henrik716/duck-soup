@@ -65,6 +65,11 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 RUNS_ROOT = ROOT
 
 PIPELINE_DIR.mkdir(parents=True, exist_ok=True)
+# Relative paths in a pipeline (source uris, codelist files, the output) resolve against the
+# working folder, which the workers inherit (worker._context). Make that the project folder,
+# whatever folder the server was started from: the configs saved there, and the paths the file
+# browser hands out relative to ROOT, assume it.
+os.chdir(ROOT)
 print(f"Using {ROOT} for pipelines/data/output (override with DUCK_SOUP_ROOT)")
 
 app = FastAPI(title="Duck Soup editor")

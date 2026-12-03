@@ -7,7 +7,17 @@ loads or what it writes are listed under **Upgrading** at the top of each sectio
 To upgrade, see [Install](getting-started/install.md); `duck-soup --version` and the badge
 next to the editor's name show the version you're running.
 
-## 1.8 — 2026-10-29 to 2026-12-01
+## 1.8 — 2026-10-29 to 2026-12-03
+
+!!! warning "Upgrading"
+    - In the editor, relative paths in a pipeline (source `uri`s, codelist files, the
+      `output`) resolve against the project folder (`DUCK_SOUP_ROOT`, default `~/duck-soup`),
+      whichever folder you start `duck-soup serve` from. Before, they resolved against the
+      folder the server was started from, while saved configs and the file browser used the
+      project folder. If you started the server from a different folder than
+      `DUCK_SOUP_ROOT`, point `DUCK_SOUP_ROOT` at it or use absolute paths. `duck-soup run`
+      still resolves them against the folder you run it from. See
+      [Install](getting-started/install.md#where-the-editor-keeps-your-files). (1.8.8)
 
 **Editor**
 
@@ -49,6 +59,14 @@ next to the editor's name show the version you're running.
 - A PostGIS table whose geometry column DuckDB reads as a geometry, not as text, previews and
   runs again. Before, it failed with *No function matches … `ST_GeomFromHEXWKB(GEOMETRY(…))`*.
   The geometry takes its CRS from the source's `crs`, as with every other source. (1.8.7)
+
+**Install**
+
+- duck soup declares the Python versions it installs on: 3.11 to 3.14, the ones DuckDB 1.5
+  has ready-made builds for. On Python 3.15, installing failed while compiling DuckDB
+  (*Failed to build `duckdb`*, *CMAKE_CXX_COMPILER not set*). The install commands now ask uv
+  for Python 3.13 (`uv tool install --python 3.13 duck-soup-etl`), and
+  [Troubleshooting](troubleshooting.md#installation-and-startup) explains the error. (1.8.8)
 
 **Releases**
 

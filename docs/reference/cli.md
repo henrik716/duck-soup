@@ -82,7 +82,7 @@ Starts the web editor.
 
 | Environment variable | Default | Meaning |
 |---|---|---|
-| `DUCK_SOUP_ROOT` | `~/duck-soup` (`/data` in Docker) | Project folder. Saved configs go in `<root>/pipelines/`, run history in `<root>/runs/`, and the file browser starts here. |
+| `DUCK_SOUP_ROOT` | `~/duck-soup` (`/data` in Docker) | Project folder. Saved configs go in `<root>/pipelines/`, run history in `<root>/runs/`, the file browser starts here, and relative paths in a pipeline resolve against it, whichever folder `serve` was started from. |
 | `DUCK_SOUP_NO_UPDATE_CHECK` | unset | Set to `1` to stop the editor asking PyPI whether a newer release exists. |
 
 On start, `serve` prints the version and, when PyPI has a newer release, the command to

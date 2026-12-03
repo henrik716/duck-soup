@@ -523,3 +523,21 @@ def test_preview_reports_every_pending_source(client, monkeypatch, tmp_path):
             break
         time.sleep(0.05)
     assert d["ok"] is True and d["rows"][0]["name"] == "A"
+
+
+def test_server_works_in_its_project_folder(tmp_path):
+    """Relative pipeline paths resolve against DUCK_SOUP_ROOT, not the folder the server was
+    started from (the editor's own file browser hands out paths relative to the project folder)."""
+    import os
+    import subprocess
+    import sys
+
+    project, elsewhere = tmp_path / "project", tmp_path / "elsewhere"
+    project.mkdir()
+    elsewhere.mkdir()
+    env = {**os.environ, "DUCK_SOUP_ROOT": str(project), "PYTHONPATH": str(REPO_ROOT)}
+    out = subprocess.run(
+        [sys.executable, "-c", "import os, duck_soup.web.app; print(os.getcwd())"],
+        cwd=elsewhere, env=env, capture_output=True, text=True, check=True,
+    ).stdout.strip().splitlines()[-1]
+    assert Path(out).resolve() == project.resolve()

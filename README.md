@@ -21,9 +21,9 @@ isolated environment and need no admin rights:
 
 ```bash
 # uv: works with or without Python installed; it downloads a matching one itself
-uv tool install duck-soup-etl
+uv tool install --python 3.13 duck-soup-etl
 
-# pipx: if you already have Python 3.11+ and prefer pipx
+# pipx: if you already have Python 3.11 to 3.14 and prefer pipx
 pipx install duck-soup-etl
 ```
 

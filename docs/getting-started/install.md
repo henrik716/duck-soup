@@ -29,14 +29,16 @@ be installed first.
     Then, in a new terminal:
 
     ```bash
-    uv tool install duck-soup-etl
+    uv tool install --python 3.13 duck-soup-etl
     duck-soup serve
     ```
 
+    `--python 3.13` keeps uv from picking a newer Python than DuckDB has ready-made builds
+    for (see [Version notes](#version-notes)); uv downloads 3.13 if you don't have it.
     If `duck-soup` isn't found, run `uv tool update-shell` and open a new terminal.
     To upgrade: `uv tool upgrade duck-soup-etl`.
 
-=== "pipx (you have Python 3.11+)"
+=== "pipx (you have Python 3.11 to 3.14)"
 
     ```bash
     pipx install duck-soup-etl
@@ -110,31 +112,25 @@ The web editor works inside a **project folder**:
 | Project folder | `~/duck-soup` (your home directory) | the folder you mounted as `/data` |
 | Override with | the `DUCK_SOUP_ROOT` environment variable | — |
 
-Saved configs go in `<project folder>/pipelines/`, and the editor's file browser opens at the
-project folder.
+Saved configs go in `<project folder>/pipelines/`, the editor's file browser opens at the
+project folder, and relative paths in a pipeline (`data/ponds.gpkg`, `output/ducks.gpkg`)
+are resolved against it, whichever folder you start `duck-soup serve` from. To work in
+another folder, set `DUCK_SOUP_ROOT` to it:
 
-!!! tip "Start the server from your project folder"
-    Relative paths in a pipeline (`data/ponds.gpkg`, `output/ducks.gpkg`) are resolved
-    against the folder the server was **started from**. When you run outside Docker, start
-    `duck-soup serve` from the same folder you set as `DUCK_SOUP_ROOT`, so relative paths
-    and the file browser agree:
+=== "macOS / Linux"
 
-    === "macOS / Linux"
+    ```bash
+    DUCK_SOUP_ROOT=~/pond-survey duck-soup serve
+    ```
 
-        ```bash
-        cd ~/pond-survey
-        DUCK_SOUP_ROOT=$PWD duck-soup serve
-        ```
+=== "Windows (PowerShell)"
 
-    === "Windows (PowerShell)"
+    ```powershell
+    $env:DUCK_SOUP_ROOT = "C:\pond-survey"
+    duck-soup serve
+    ```
 
-        ```powershell
-        cd C:\pond-survey
-        $env:DUCK_SOUP_ROOT = (Get-Location).Path
-        duck-soup serve
-        ```
-
-    Absolute paths work from anywhere: a source's `uri` can point at any file on disk.
+Absolute paths work from anywhere: a source's `uri` can point at any file on disk.
 
 ## After upgrading
 
@@ -149,6 +145,9 @@ the editor first.
 
 duck soup pins DuckDB to `>=1.5.4,<1.6`. DuckDB always installs the `spatial` extension build
 that matches its own version, so the pin is what keeps spatial behaviour reproducible.
+DuckDB 1.5 has ready-made builds (wheels) for Python 3.10 to 3.14 only, so duck soup needs
+Python 3.11 to 3.14. On a newer Python, pip and uv try to compile DuckDB from source, which
+fails unless you have a C++ compiler ([Troubleshooting](../troubleshooting.md#installation-and-startup)).
 Curved geometry (CircularString, CompoundCurve, CurvePolygon, MultiCurve, MultiSurface), which
 DuckDB's spatial extension can't parse, is linearised automatically with `pyogrio`, so no
 extras are needed.

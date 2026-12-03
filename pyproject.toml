@@ -4,8 +4,10 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "duck-soup-etl"
-version = "1.8.7"
-requires-python = ">=3.11"
+version = "1.8.8"
+# Capped at the newest Python the pinned DuckDB has wheels for: on a newer one pip and uv
+# build DuckDB from source, which needs a C++ compiler. Raise it with the DuckDB pin.
+requires-python = ">=3.11,<3.15"
 license = "Apache-2.0"
 dependencies = [
     # Pinned to the tested DuckDB minor version: `INSTALL spatial` fetches the extension

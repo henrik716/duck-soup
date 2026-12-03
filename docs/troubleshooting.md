@@ -7,16 +7,24 @@
     `pipx install duck-soup-etl`) instead, or run `python -m duck_soup.cli serve`. See
     [Install](getting-started/install.md#option-1-uv-or-pipx-recommended).
 
+??? failure "Install fails with `Failed to build duckdb` / `CMAKE_CXX_COMPILER not set` / `nmake`"
+    The installer picked a Python that DuckDB has no ready-made build for (3.15 or newer; the
+    build folder in the error is named after it, e.g. `cpython-315`), so it tried to compile
+    DuckDB from source. Install with Python 3.11 to 3.14 instead:
+    `uv tool install --python 3.13 duck-soup-etl` (uv downloads that Python if needed), or with
+    pipx, `pipx install --python <path to python3.13> duck-soup-etl`.
+
 ??? failure "Error loading the `spatial` extension on first run"
     DuckDB downloads `spatial` from `extensions.duckdb.org` the first time. Check internet
     access and any proxy or firewall. On an offline machine, install the extension once on a
     connected machine with the **same DuckDB version** and copy `~/.duckdb/extensions/` across.
 
 ??? failure "The editor can't find my files / relative paths point to the wrong place"
-    Relative paths resolve against the folder the **server process was started from**, while
-    saved configs and the file browser use `DUCK_SOUP_ROOT` (default `~/duck-soup`). Start the
-    server from your project folder with `DUCK_SOUP_ROOT` set to the same folder, or use
-    absolute paths. In Docker both are `/data`, the folder you mounted.
+    In the editor, relative paths resolve against the project folder, `DUCK_SOUP_ROOT`
+    (default `~/duck-soup`; in Docker `/data`, the folder you mounted), not against the folder
+    you started the server from. Move the data under the project folder, set `DUCK_SOUP_ROOT`
+    to the folder the paths are relative to, or use absolute paths. `duck-soup run` resolves
+    them against the folder you run it from.
 
 ## Remote sources and databases
 
