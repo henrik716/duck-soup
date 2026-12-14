@@ -177,6 +177,8 @@ names. There are two kinds: rules you write in the YAML, or a lookup in a CSV fi
 - `default` is used when nothing matches (Breadcrumb Hill's `PRK`, the Old Lighthouse's `LND`).
   Without a `default`, unmatched values become NULL.
 - `case_insensitive` is on unless you set it to `false`, so `mus` would match `MUS` too.
+- A yes/no or number column works the same way: its values are compared as `true`, `false`
+  or the number written out.
 
 ### Codelist from a CSV file
 

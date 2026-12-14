@@ -111,6 +111,7 @@ def test_run_downloads_pass_each_sources_headers(sent, _remote_cache):
 
 class _Wfs:
     content = b"<x/>"
+    status_code = 200
 
     def raise_for_status(self):
         pass

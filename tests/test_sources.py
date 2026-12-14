@@ -452,10 +452,101 @@ class _FakeGetResponse:
 
 
 class _FakeWfsResponse:
-    content = b"<wfs:FeatureCollection/>"
+    def __init__(self, content: bytes = b"<wfs:FeatureCollection/>", status_code: int = 200):
+        self.content = content
+        self.status_code = status_code
 
     def raise_for_status(self):
         pass
+
+
+_TYPENAME_MANDATORY = (
+    b'<?xml version="1.0"?><ows:ExceptionReport xmlns:ows="http://www.opengis.net/ows" '
+    b'version="1.1.0"><ows:Exception exceptionCode="MissingParameterValue">'
+    b"<ows:ExceptionText>TYPENAME is mandatory</ows:ExceptionText></ows:Exception>"
+    b"</ows:ExceptionReport>"
+)
+
+
+def _record_wfs_gets(monkeypatch, answers: list[_FakeWfsResponse]) -> list[str]:
+    calls: list[str] = []
+
+    def fake_get(url, timeout=None, **kw):
+        calls.append(url)
+        return answers[len(calls) - 1]
+
+    monkeypatch.setattr("requests.get", fake_get)
+    return calls
+
+
+@pytest.mark.parametrize("rejection", [
+    _FakeWfsResponse(_TYPENAME_MANDATORY, status_code=400),
+    _FakeWfsResponse(_TYPENAME_MANDATORY, status_code=200),  # an exception report as "OK"
+])
+def test_fetch_wfs_retries_in_1_1_0_when_2_0_0_is_refused(tmp_path: Path, monkeypatch, rejection):
+    calls = _record_wfs_gets(monkeypatch, [rejection, _FakeWfsResponse()])
+
+    src = Source(id="a", format="wfs", uri="https://host/wfs", layer="app:Fylke", crs="EPSG:25833")
+    out = fetch_wfs(src, tmp_path)
+
+    assert "VERSION=2.0.0" in calls[0] and "TYPENAMES=app%3AFylke" in calls[0]
+    assert "VERSION=1.1.0" in calls[1] and "TYPENAME=app%3AFylke" in calls[1]
+    assert "TYPENAMES" not in calls[1]
+    assert "SRSNAME=urn%3Aogc%3Adef%3Acrs%3AEPSG%3A%3A25833" in calls[1]
+    assert Path(out).read_bytes() == b"<wfs:FeatureCollection/>"
+
+
+def test_fetch_wfs_uses_the_version_in_the_uri_without_retrying(tmp_path: Path, monkeypatch):
+    calls = _record_wfs_gets(monkeypatch, [_FakeWfsResponse()])
+
+    src = Source(id="a", format="wfs", uri="https://host/wfs?VERSION=1.0.0", layer="x", crs="EPSG:4258")
+    fetch_wfs(src, tmp_path)
+
+    assert len(calls) == 1
+    assert "VERSION=1.0.0" in calls[0] and "TYPENAME=x" in calls[0]
+    assert "SRSNAME=EPSG%3A4258" in calls[0]
+
+
+def test_fetch_wfs_reports_the_servers_exception_text(tmp_path: Path, monkeypatch):
+    refused = _FakeWfsResponse(_TYPENAME_MANDATORY, status_code=400)
+    _record_wfs_gets(monkeypatch, [refused, refused])
+
+    src = Source(id="a", format="wfs", uri="https://host/wfs", layer="x")
+    with pytest.raises(RuntimeError, match="WFS 1.1.0: HTTP 400: TYPENAME is mandatory"):
+        fetch_wfs(src, tmp_path)
+
+
+def test_fetch_wfs_does_not_retry_an_authorisation_error(tmp_path: Path, monkeypatch):
+    calls = _record_wfs_gets(monkeypatch, [_FakeWfsResponse(b"denied", status_code=403)])
+
+    src = Source(id="a", format="wfs", uri="https://host/wfs", layer="x")
+    with pytest.raises(RuntimeError, match="HTTP 403"):
+        fetch_wfs(src, tmp_path)
+    assert len(calls) == 1
+
+
+def test_fetch_oapif_asks_for_geojson(tmp_path: Path, monkeypatch):
+    # ldproxy answers `Accept: application/json` on /items with 406 Not Acceptable.
+    sent: list[dict] = []
+    page = {"type": "FeatureCollection", "features": [], "links": []}
+
+    class _Session(_FakeSession):
+        def get(self, url, params=None, headers=None, timeout=None):
+            sent.append(headers)
+            return super().get(url, params, headers, timeout)
+
+    session = _Session([page, page])
+    monkeypatch.setattr("requests.Session", lambda: session)
+
+    fetch_oapif(Source(id="a", format="oapif", uri="https://h/api", layer="c"), tmp_path)
+    assert sent[0]["Accept"] == "application/geo+json, application/json;q=0.9"
+
+    sources_mod.services._OAPIF_FETCH_CACHE.clear()
+    session.calls.clear()
+    fetch_oapif(Source(id="a", format="oapif", uri="https://h/api", layer="c",
+                       headers={"accept": "text/plain"}), tmp_path)
+    assert {k.lower(): v for k, v in sent[1].items()}["accept"] == "text/plain"
+    assert "Accept" not in sent[1]
 
 
 def test_fetch_wfs_requests_srsname_matching_source_crs(tmp_path: Path, monkeypatch):

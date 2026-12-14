@@ -26,6 +26,11 @@ _OAPIF_FETCH_CACHE: dict[tuple, tuple[float, list[dict], bool]] = {}
 _OAPIF_CACHE_LOCK = threading.Lock()
 _OAPIF_CACHE_TTL = 20.0  # seconds
 
+OAPIF_ITEMS_ACCEPT = "application/geo+json, application/json;q=0.9"
+
+# The root element of an OWS (WFS 1.1/2.0) or WFS 1.0 exception report.
+_EXCEPTION_REPORT = re.compile(rb"<(?:\w+:)?(?:Service)?ExceptionReport\b")
+
 
 def fetch_wfs(src: Source, workdir: Path) -> str:
     """Fetch a WFS typename via GetFeature (GML) and write a temp .gml file.
@@ -44,6 +49,10 @@ def fetch_wfs(src: Source, workdir: Path) -> str:
     near the UTM zone's equator/central-meridian origin, off in the Gulf of Guinea).
     Pinning SRSNAME to `src.crs` (when set) makes the server actually return data in
     the CRS the rest of the pipeline assumes.
+
+    The request is WFS 2.0.0. A server that rejects it (HTTP 400, or an exception report)
+    is asked again in WFS 1.1.0, which some servers (e.g. dirmin.no) only speak. A
+    `VERSION=` in the uri picks the version and turns that retry off.
     """
     from urllib.parse import urlparse, urlencode, parse_qsl
 
@@ -52,23 +61,54 @@ def fetch_wfs(src: Source, workdir: Path) -> str:
         base = base[4:]
 
     p = urlparse(base)
-    qs_base = [(k, v) for k, v in parse_qsl(p.query)
+    query = parse_qsl(p.query)
+    asked = next((v.strip() for k, v in query if k.lower() == "version" and v.strip()), None)
+    qs_base = [(k, v) for k, v in query
                if k.lower() not in ("request", "service", "version", "typenames", "typename",
                                     "count", "startindex", "outputformat", "srsname")]
 
-    params = qs_base + [
-        ("SERVICE", "WFS"), ("VERSION", "2.0.0"), ("REQUEST", "GetFeature"),
-        ("TYPENAMES", src.layer or ""),
+    problems: list[str] = []
+    for version in [asked] if asked else ["2.0.0", "1.1.0"]:
+        params = qs_base + _wfs_getfeature_params(version, src.layer or "", src.crs)
+        url = p._replace(query=urlencode(params)).geturl()
+        resp = requests.get(url, headers=request_headers(src.headers), timeout=300)
+        problem = _wfs_rejection(resp)
+        if problem is None:
+            out_path = workdir / f"{src.id}.gml"
+            out_path.write_bytes(resp.content)
+            return str(out_path)
+        problems.append(f"WFS {version}: {problem}")
+        if resp.status_code not in (200, 400):
+            break  # not about the version (auth, missing service, server error)
+    raise RuntimeError(f"The WFS server refused GetFeature for '{src.layer}': " + "; ".join(problems))
+
+
+def _wfs_getfeature_params(version: str, layer: str, crs: str | None) -> list[tuple[str, str]]:
+    """GetFeature's query parameters in `version`'s spelling: 2.0 says TYPENAMES, 1.x
+    TYPENAME; 1.0.0 knows only `EPSG:code` SRS names, later versions the URN form."""
+    params = [
+        ("SERVICE", "WFS"), ("VERSION", version), ("REQUEST", "GetFeature"),
+        ("TYPENAMES" if version.startswith("2") else "TYPENAME", layer),
     ]
-    if src.crs:
-        authority, code = src.crs.split(":", 1)
-        params.append(("SRSNAME", f"urn:ogc:def:crs:{authority.upper()}::{code}"))
-    url = p._replace(query=urlencode(params)).geturl()
-    resp = requests.get(url, headers=request_headers(src.headers), timeout=300)
-    resp.raise_for_status()
-    out_path = workdir / f"{src.id}.gml"
-    out_path.write_bytes(resp.content)
-    return str(out_path)
+    if crs:
+        authority, code = crs.split(":", 1)
+        srs = (f"{authority.upper()}:{code}" if version == "1.0.0"
+               else f"urn:ogc:def:crs:{authority.upper()}::{code}")
+        params.append(("SRSNAME", srs))
+    return params
+
+
+def _wfs_rejection(resp: requests.Response) -> str | None:
+    """Why a WFS answer isn't features, or None if it is. Servers report errors as an
+    HTTP error or as an exception report with HTTP 200; quote the report's text."""
+    if resp.status_code < 400 and not _EXCEPTION_REPORT.search(resp.content[:4096]):
+        return None
+    text = resp.content[:8192].decode("utf-8", errors="replace")
+    text = text.replace("<![CDATA[", "").replace("]]>", "")
+    found = re.findall(r"<(?:\w+:)?(?:ExceptionText|ServiceException)\b[^>]*>(.*?)</", text, re.S)
+    detail = " ".join(" ".join(f.split()) for f in found if f.strip())
+    status = f"HTTP {resp.status_code}"
+    return f"{status}: {detail[:300]}" if detail else status
 
 
 def fetch_arcgis_rest(src: Source, workdir: Path, sample: bool = False) -> str:
@@ -172,7 +212,11 @@ def fetch_oapif(
     if bbox:
         west, south, east, north = bbox
         params["bbox"] = f"{west},{south},{east},{north}"
-    headers = request_headers({"Accept": "application/json", **src.headers})
+    # /items answers in GeoJSON, whose media type is application/geo+json; strict servers
+    # (ldproxy, e.g. geo.ngu.no) answer a plain application/json with 406 Not Acceptable.
+    # A source's own Accept header, in any case, replaces this one.
+    accept = {} if any(k.lower() == "accept" for k in src.headers) else {"Accept": OAPIF_ITEMS_ACCEPT}
+    headers = request_headers({**accept, **src.headers})
     out_path = workdir / f"{src.id}.geojson"
 
     features = []

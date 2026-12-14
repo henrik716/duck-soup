@@ -111,9 +111,19 @@ def cast_expr(expr: str, cast_type: str) -> str:
         # when written to GeoPackage — a DuckDB/GDAL limitation, not this parsing
         # — which is why some mappings use `cast: TIMESTAMP` instead.) The time of day may
         # follow, with or without seconds.
+        # Last, an integer of 11 to 13 digits is read as Unix epoch milliseconds (UTC):
+        # ArcGIS REST's GeoJSON gives its date fields that way. Fewer digits are left
+        # alone, since 20240314 or epoch seconds would turn into wrong dates; that leaves
+        # out ms values from 1967 to early 1973.
+        text = f"CAST({expr} AS VARCHAR)"
+        epoch_ms = (
+            f"CASE WHEN regexp_full_match({text}, '-?[0-9]{{11,13}}([.]0+)?') "
+            f"THEN CAST(epoch_ms(CAST(CAST({text} AS DOUBLE) AS BIGINT)) AS {normalized}) END"
+        )
         return (
             f"COALESCE(TRY_CAST({expr} AS {normalized}), "
-            f"TRY_CAST(TRY_STRPTIME(CAST({expr} AS VARCHAR), {DMY_FORMATS}) AS {normalized}))"
+            f"TRY_CAST(TRY_STRPTIME({text}, {DMY_FORMATS}) AS {normalized}), "
+            f"{epoch_ms})"
         )
     return f"TRY_CAST({expr} AS {cast_type})"
 
@@ -134,7 +144,7 @@ def codelist_expr(cl: CodeList) -> str:
     value_col = _ident(cl.file_value_col)
     lookup = f"read_csv({_lit(cl.file)}, header=true, all_varchar=true)"
     cmp = (
-        f"lower(cl.{match_col}) = lower({col})"
+        f"lower(cl.{match_col}) = lower(CAST({col} AS VARCHAR))"
         if cl.case_insensitive
         else f"cl.{match_col} = {col}"
     )
@@ -145,21 +155,26 @@ def codelist_expr(cl: CodeList) -> str:
 
 
 def case_condition(col: str, c: CodeCase, case_insensitive: bool) -> str:
+    # lower(), LIKE, regexp_matches and `= ''` need text, and a boolean or numeric source
+    # column isn't (`lower(BOOLEAN)` is a binder error), so those compare its text form. A
+    # case-sensitive `match` keeps comparing the column itself, which casts the pattern to
+    # the column's type: a DOUBLE 1.0 still matches "1".
+    text = f"CAST({col} AS VARCHAR)"
     if c.is_blank:
-        return f"({col} IS NULL OR {col} = '')"
+        return f"({col} IS NULL OR {text} = '')"
     if c.match is not None:
         return (
-            f"lower({col}) = lower({_lit(c.match)})"
+            f"lower({text}) = lower({_lit(c.match)})"
             if case_insensitive
             else f"{col} = {_lit(c.match)}"
         )
     if c.like is not None:
-        target = f"lower({col})" if case_insensitive else col
+        target = f"lower({text})" if case_insensitive else text
         pattern = c.like.lower() if case_insensitive else c.like
         return f"{target} LIKE {_lit(pattern)}"
     # regex
     flag = ", 'i'" if case_insensitive else ""
-    return f"regexp_matches({col}, {_lit(c.regex)}{flag})"
+    return f"regexp_matches({text}, {_lit(c.regex)}{flag})"
 
 
 def final_select(

@@ -280,14 +280,19 @@ EWKB text.
   crs: EPSG:32631
 ```
 
-duck soup sends `GetFeature` (GML 3.2) with `SRSNAME` set to the source's `crs`, so you get
+duck soup sends `GetFeature` (GML) with `SRSNAME` set to the source's `crs`, so you get
 coordinates in the CRS you declared, never in silently swapped axes.
 
 - The whole feature type is fetched in **one** `GetFeature` request, with no paging. Many
   servers cap the number of features per response, so a large layer can come back
   incomplete. If the service also offers OGC API - Features, use `oapif`, which pages.
 - Extra query parameters on the `uri` (an API key, for example) are kept and sent with the
-  request. duck soup sets `SERVICE`, `VERSION`, `REQUEST`, `TYPENAMES` and `SRSNAME` itself.
+  request. duck soup sets `SERVICE`, `REQUEST`, `TYPENAMES` (`TYPENAME` before 2.0) and
+  `SRSNAME` itself.
+- The request is WFS 2.0.0. When a server refuses it (HTTP 400 or an exception report),
+  duck soup asks again in WFS 1.1.0, which some servers only speak. A `VERSION=` on the `uri`
+  (`2.0.0`, `1.1.0` or `1.0.0`) picks the version and skips that retry.
+- When the server refuses the request, the error quotes its exception text.
 
 ### OGC API - Features
 
@@ -300,7 +305,8 @@ coordinates in the CRS you declared, never in silently swapped axes.
 ```
 
 Always fetched as CRS84 (EPSG:4326), so leave `crs` out or set it to EPSG:4326. Pages through
-`/collections/{layer}/items` until done.
+`/collections/{layer}/items` until done, asking for GeoJSON with
+`Accept: application/geo+json, application/json;q=0.9`. An `Accept` in `headers` replaces it.
 
 A service that needs an API key or a token takes it in [`headers`](#request-headers).
 

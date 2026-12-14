@@ -112,7 +112,7 @@ def test_preview_pipeline_returns_rows_without_writing_output(tmp_path):
 
 def test_case_condition_is_blank_matches_null_or_empty_string():
     condition = mapping.case_condition('"category"', CodeCase(is_blank=True, value="Unknown"), True)
-    assert condition == '("category" IS NULL OR "category" = \'\')'
+    assert condition == '("category" IS NULL OR CAST("category" AS VARCHAR) = \'\')'
 
 
 def test_codelist_expr_routes_blank_and_specific_value_to_same_output():
@@ -145,6 +145,45 @@ def test_date_casts_read_iso_and_day_month_year(text, as_date, as_timestamp):
         f"CAST({mapping.cast_expr(value, 'TIMESTAMP')} AS VARCHAR)"
     ).fetchone()
     assert got == (as_date, as_timestamp)
+
+
+@pytest.mark.parametrize("value, as_date, as_timestamp", [
+    ("1700000000000::BIGINT", "2023-11-14", "2023-11-14 22:13:20"),   # ArcGIS REST date field
+    ("'1700000000000'", "2023-11-14", "2023-11-14 22:13:20"),         # all-null column read as text
+    ("1700000000000.0::DOUBLE", "2023-11-14", "2023-11-14 22:13:20"),
+    ("-2208988800000::BIGINT", "1900-01-01", "1900-01-01 00:00:00"),
+    ("20240314::INTEGER", None, None),     # not epoch ms: too few digits
+    ("1700000000::BIGINT", None, None),    # epoch seconds aren't guessed
+    ("NULL::BIGINT", None, None),
+])
+def test_date_casts_read_epoch_milliseconds(value, as_date, as_timestamp):
+    import duckdb
+    con = duckdb.connect()
+    got = con.execute(
+        f"SELECT CAST({mapping.cast_expr(value, 'DATE')} AS VARCHAR), "
+        f"CAST({mapping.cast_expr(value, 'timestamp')} AS VARCHAR)"
+    ).fetchone()
+    assert got == (as_date, as_timestamp)
+
+
+@pytest.mark.parametrize("case_insensitive", [True, False])
+@pytest.mark.parametrize("value, case, expected", [
+    ("TRUE", CodeCase(match="true", value="yes"), "yes"),
+    ("FALSE", CodeCase(match="TRUE", value="yes"), "other"),
+    ("42", CodeCase(match="42", value="answer"), "answer"),
+    ("42", CodeCase(like="4%", value="forties"), "forties"),
+    ("42.5::DOUBLE", CodeCase(regex="^42", value="forties"), "forties"),
+    ("NULL::BOOLEAN", CodeCase(is_blank=True, value="blank"), "blank"),
+    ("FALSE", CodeCase(is_blank=True, value="blank"), "other"),
+])
+def test_codelist_works_on_boolean_and_numeric_columns(value, case, expected, case_insensitive):
+    # `lower(BOOLEAN)` used to be a binder error, as was LIKE on a number and `= ''` on a
+    # boolean. (Case-sensitive, `match: true` still matches TRUE: 'true' casts to BOOLEAN.)
+    import duckdb
+    con = duckdb.connect()
+    cl = CodeList(source="v", cases=[case], default="other", case_insensitive=case_insensitive)
+    got = con.execute(f"SELECT {mapping.codelist_expr(cl)} FROM (SELECT {value} AS v)").fetchone()[0]
+    assert got == expected
 
 
 def test_every_mapping_func_has_sql():

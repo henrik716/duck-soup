@@ -9,8 +9,27 @@ next to the editor's name show the version you're running.
 
 ## 2.0 — 2026-12-14
 
-A new look. Pipelines load and run exactly as in 1.12: nothing changes in the YAML or in what
-a run writes.
+A new look. Pipelines load as in 1.12; 2.0.2 reads more web services and data types.
+
+!!! warning "Upgrading"
+    - `cast: DATE` and `cast: TIMESTAMP` read an integer of 11 to 13 digits as Unix epoch
+      milliseconds (UTC), the way ArcGIS REST services send date fields. Before, such values
+      became NULL. (2.0.2)
+
+**Sources**
+
+- `oapif` asks for GeoJSON with `Accept: application/geo+json, application/json;q=0.9`.
+  Strict servers answered the old `application/json` with 406 Not Acceptable. An `Accept`
+  in the source's `headers` still replaces it. (2.0.2)
+- `wfs` asks again in WFS 1.1.0 when a server refuses the 2.0.0 request, for servers that
+  only speak 1.1.0. A `VERSION=` on the `uri` picks the version. When the server refuses the
+  request, the error quotes its exception text. See [WFS](reference/sources.md#wfs). (2.0.2)
+
+**Mapping**
+
+- A codelist works on a yes/no or number column: `like`, `regex`, `is_blank` and a
+  case-insensitive `match` compare its text form (`true`, `42`). Before, the mapping failed
+  with an error such as `lower(BOOLEAN)`. (2.0.2)
 
 **Editor**
 

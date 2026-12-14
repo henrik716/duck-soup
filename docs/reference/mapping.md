@@ -48,7 +48,10 @@ target schema asks for single precision.
 
 `DATE` and `TIMESTAMP` read ISO dates (`2024-03-14`, `2024-03-14 08:30:00`) and also
 day.month.year, optionally followed by a time (`14.03.2024`, `14.03.2024 08:30`,
-`14.03.2024 08:30:15`).
+`14.03.2024 08:30:15`). An integer of 11 to 13 digits is read as Unix epoch milliseconds
+(UTC), the way ArcGIS REST services send date fields: `1700000000000` becomes
+`2023-11-14 22:13:20`. Shorter integers, such as `20240314` or epoch seconds, are not read as
+dates.
 
 Numbers need a decimal point: `cast: DOUBLE` turns `1 234,5` into NULL. Use an `expr`
 instead, which drops the spaces and replaces the comma with a point (it's also among the
@@ -121,6 +124,8 @@ a lookup table or a `CASE WHEN`.
 - Each case has exactly one of `match`, `like`, `regex` or `is_blank: true`.
 - `is_blank` lets an empty value get its own result, in order with the other rules. Without
   it, an empty value falls through to `default` like any other unmatched value.
+- A boolean or numeric `source` column works too: `like`, `regex`, `is_blank` and a
+  case-insensitive `match` compare its text form (`true`, `false`, `42`, `42.5`).
 
 ### File lookup
 
