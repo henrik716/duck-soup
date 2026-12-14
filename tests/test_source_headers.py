@@ -1,5 +1,5 @@
-"""A source's `headers`: which sources take them, what is sent, and how downloads are kept
-apart per headers without a secret in the cache."""
+"""A source's `headers`: which sources take them, what is sent, and that changing them
+doesn't download a file again (refresh and runs do)."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -88,16 +88,16 @@ def test_unset_env_var_in_headers_names_it(monkeypatch, sent, _remote_cache):
         sources_mod.fetch_remote_file("https://h/x.csv", "csv", headers={"X-Key": "${DS_TEST_UNSET}"})
 
 
-def test_downloads_are_kept_per_headers_and_never_hold_the_secret(monkeypatch, sent, _remote_cache):
+def test_changing_headers_reuses_the_download_until_refreshed(monkeypatch, sent, _remote_cache):
+    # The editor re-reads a source on every edit: a header being typed must not mean a new
+    # download each time (it did in 1.9.0, a request to the service per pause in typing).
     monkeypatch.setenv("DS_TEST_KEY", "s3cret")
     url = "https://h/x.csv"
-    plain = sources_mod.fetch_remote_file(url, "csv")
-    keyed = sources_mod.fetch_remote_file(url, "csv", headers={"X-Key": "${DS_TEST_KEY}"})
-    assert len(sent) == 2 and plain != keyed  # another key may get another file
-    assert sources_mod.fetch_remote_file(url, "csv", headers={"X-Key": "${DS_TEST_KEY}"}) == keyed
-    assert len(sent) == 2  # same headers: the download is reused
-    assert sources_mod.latest_download(url, "csv", {"X-Key": "${DS_TEST_KEY}"}) == Path(keyed)
-    assert "s3cret" not in sources_mod.download_key(url, {"X-Key": "${DS_TEST_KEY}"})
+    first = sources_mod.fetch_remote_file(url, "csv")
+    assert sources_mod.fetch_remote_file(url, "csv", headers={"User-Agent": "me (m"}) == first
+    assert len(sent) == 1
+    refreshed = sources_mod.fetch_remote_file(url, "csv", headers={"X-Key": "${DS_TEST_KEY}"}, fresh=True)
+    assert refreshed != first and sent[1]["X-Key"] == "s3cret"
     assert not any("s3cret" in str(p) for p in _remote_cache.rglob("*"))
 
 
@@ -106,7 +106,7 @@ def test_run_downloads_pass_each_sources_headers(sent, _remote_cache):
     with sources_mod.fresh_downloads() as done:
         sources_mod.download_remote_sources([src])
     assert sent[0]["X-Key"] == "1"
-    assert list(done) == [sources_mod.download_key(src.uri, src.headers)]
+    assert list(done) == [src.uri]
 
 
 class _Wfs:

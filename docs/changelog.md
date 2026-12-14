@@ -11,6 +11,11 @@ next to the editor's name show the version you're running.
 
 **Sources**
 
+- Typing in a source's **request headers** no longer sends a request on every pause. The
+  editor checks the source once you leave the field, and a remote file is no longer
+  downloaded again because its headers changed: click **refresh** to fetch it with the new
+  ones. Runs download fresh as before. In 1.9.0, writing a `User-Agent` sent the service a
+  full query per pause in typing. (1.9.1)
 - A source read over HTTP (`wfs`, `oapif`, `arcgis_rest`, or a file with an `http(s)` `uri`)
   can send request headers, for a service that wants an API key or a token. `${ENV_VAR}` in
   a value is read from the environment when the request is sent, so the key stays out of the

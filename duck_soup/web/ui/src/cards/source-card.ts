@@ -73,7 +73,9 @@ function addHeaderRow(c: HTMLElement, name: string, value: string, onChange: () 
     <input data-hr placeholder="value, \${ENV_VAR} read when sent" value="${esc(value)}" spellcheck="false">
     <button class="mini danger ghost" data-hdel aria-label="Remove this header"><i data-lucide="x" style="width:12px;height:12px"></i></button>`
   r.querySelector('[data-hdel]')!.addEventListener('click', () => { r.remove(); onChange() })
-  r.querySelectorAll('input').forEach(i => i.addEventListener('input', onChange))
+  // On change (leaving the field), not on each keystroke: every update re-runs the source's
+  // checks, and for a web service each of those is a request.
+  r.querySelectorAll('input').forEach(i => i.addEventListener('change', onChange))
   box.appendChild(r)
   renderIcons(r)
   return r

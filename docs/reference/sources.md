@@ -214,8 +214,7 @@ A file-based source (`gpkg`, `geojson`, `shp`, `flatgeobuf`, `gml`, `fgdb`, `csv
   newer download is removed an hour later, so a run that's still reading it, in the editor
   or in another `duck-soup run`, isn't disrupted.
 - `parquet` URLs are read directly by DuckDB, which handles partial reads itself.
-- A remote file can send [request headers](#request-headers), e.g. an API key. Each set of
-  headers gets its own download, since another key can return another file.
+- A remote file can send [request headers](#request-headers), e.g. an API key.
 
 ## Databases
 
@@ -311,8 +310,9 @@ can send its own request headers, for a service that wants an API key or a token
   download of a remote file and each page of a paged service.
 - **User-Agent**: duck soup identifies itself as `duck-soup/<version>`. A `User-Agent` in
   `headers` replaces it.
-- Downloads are kept per URL and headers as written, with `${ENV_VAR}`s unexpanded, so a
-  key never ends up in the cache folder's names.
+- Changing the headers of a remote file doesn't download it again: previews keep reading
+  the download they have until you click **refresh** on the source card. Runs download
+  fresh, with the headers as they are then.
 - Not for `postgres` (credentials go in the connection string), `parquet` URLs (read by
   DuckDB itself) or a plain `.shp` URL (read by GDAL with its `.shx` and `.dbf`; use a
   `.zip` of the shapefile instead). The YAML check says so.

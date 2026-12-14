@@ -31,7 +31,7 @@ def download_info(src: Source) -> dict | None:
     "downloaded 2 h ago · refresh" note. None when it isn't downloaded (yet)."""
     if not should_download(src.uri, src.format):
         return None
-    latest = latest_download(src.uri, src.format, src.headers)
+    latest = latest_download(src.uri, src.format)
     if latest is None:
         return None
     return {
@@ -82,7 +82,7 @@ def _needs_preparing(src: Source) -> bool:
         return False
     local = src.uri
     if should_download(src.uri, src.format):
-        latest = latest_download(src.uri, src.format, src.headers)
+        latest = latest_download(src.uri, src.format)
         if latest is None:
             return True
         local = str(latest)

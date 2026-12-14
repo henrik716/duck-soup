@@ -52,7 +52,6 @@ from .postgres import (
 )
 from .prepare import cached_read_note, download_info, prepare_source
 from .remote import (
-    download_key,
     download_remote_sources,
     download_time,
     fetch_remote_file,
@@ -80,7 +79,7 @@ from .tabular import (
 
 __all__ = [
     "GEOGRAPHIC_CRS", "attach_postgres", "cached_read_note", "crs_extent_warning", "probe_crs",
-    "download_info", "download_key", "download_remote_sources", "download_time", "fetch_arcgis_rest",
+    "download_info", "download_remote_sources", "download_time", "fetch_arcgis_rest",
     "fetch_oapif", "fetch_remote_file", "fetch_wfs", "fresh_downloads", "is_remote_uri",
     "large_file_reader_note", "latest_download", "list_arcgis_rest_layers",
     "list_gdal_layers", "list_oapif_collections", "list_postgres_tables", "list_wfs_layers",
