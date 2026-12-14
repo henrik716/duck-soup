@@ -172,12 +172,15 @@
         <span>No geometry in this preview</span>
         <small>The rows may be non-spatial, or the step dropped the geometry column.</small>
       </div>
-      <div id="map-toolbar" style="position:absolute;top:8px;left:8px;z-index:1000;background:rgb(var(--header-rgb) / 0.85);border:1px solid var(--line);border-radius:6px;padding:3px 8px;display:flex;align-items:center;gap:6px;">
+      <div id="map-toolbar" style="position:absolute;top:8px;left:8px;z-index:1000;background:rgb(var(--header-rgb) / 0.85);border:1px solid var(--line);border-radius:6px;padding:3px 8px;">
+        <span class="map-toolbar-group">
         <span style="font-size:10px;color:var(--muted);font-family:var(--mono);">view</span>
         <select id="map-layer-select" aria-label="What to preview" style="background:var(--panel-solid);border:none;color:var(--ink);font-family:var(--mono);font-size:11px;cursor:pointer;outline:none;max-width:180px;">
           <option value="">pipeline output</option>
         </select>
-        <span style="width:1px;height:16px;background:var(--line);"></span>
+        </span>
+        <span class="map-toolbar-sep"></span>
+        <span class="map-toolbar-group">
         <span style="font-size:10px;color:var(--muted);font-family:var(--mono);">limit</span>
         <input id="previewLimit" type="number" min="1" step="100" value="1000" title="Max features to preview" aria-label="Maximum features to preview"
           style="width:64px;background:var(--panel-solid);border:1px solid var(--line);border-radius:4px;color:var(--ink);font-family:var(--mono);font-size:11px;padding:2px 4px;outline:none;">
@@ -185,6 +188,7 @@
           style="display:flex;align-items:center;gap:4px;padding:3px 7px;font-size:11px;height:22px;white-space:nowrap;flex-shrink:0;">
           <i data-lucide="crosshair" style="width:12px;height:12px"></i> in view
         </button>
+        </span>
       </div>
     </div>
 

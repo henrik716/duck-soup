@@ -1420,6 +1420,20 @@ th.sortable.sorted-desc .sort-indicator {
 .log-line.bad { color: var(--warn); }
 .log-line.ok { color: var(--ok); }
 
+/* The preview toolbar (#map-toolbar, top left) stops short of the basemap switcher (top
+   right, ~120px wide). On a narrow map its "limit … in view" half wraps onto a second line,
+   and the separator, which would then lead that line, goes. */
+#map-container { container-type: inline-size; }
+#map-toolbar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px;
+  max-width: calc(100% - 152px);
+}
+.map-toolbar-group { display: flex; align-items: center; gap: 6px; }
+.map-toolbar-sep { width: 1px; height: 16px; background: var(--line); }
+@container (max-width: 580px) {
+  .map-toolbar-sep { display: none; }
+}
+
 /* ---- Custom MapLibre Controls Styles ---- */
 .map-base-switcher {
   display: flex !important;

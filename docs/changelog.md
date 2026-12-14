@@ -19,6 +19,8 @@ a run writes.
   toggle) are a deep indigo with white text; links, icons and focus rings use a lighter
   indigo on the dark theme so they stay crisp on the panels. The teal for spatial things
   and the map's feature colours are unchanged. (2.0.0)
+- On a narrow map, the preview toolbar's **limit** and **in view** move to a second line
+  instead of running under the **Dark**/**Light** basemap switch. (2.0.1)
 
 **Docs**
 
