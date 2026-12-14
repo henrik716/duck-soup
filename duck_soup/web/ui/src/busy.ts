@@ -26,6 +26,9 @@ let runActive = false
 interface BusyProgress { text: string; pct: number | null }
 let previewProgress: BusyProgress | null = null
 let runProgress: BusyProgress | null = null
+// What the chip's Stop button does: set while a preview has been slow (main.ts's showPreview),
+// so there's a way out of one that would otherwise run for minutes. A run has its own Cancel.
+let previewStop: (() => void) | null = null
 
 function bar(): HTMLElement | null {
   return qs<HTMLElement>('#preview-progress')
@@ -35,8 +38,14 @@ function renderProgress(): void {
   const p = previewProgress ?? runProgress
   const label = qs<HTMLElement>('#busyLabel')
   if (label) {
-    label.textContent = p?.text ?? ''
+    const text = qs<HTMLElement>('#busyText')
+    if (text) text.textContent = p?.text ?? ''
     label.hidden = !p
+    const stop = qs<HTMLButtonElement>('#busyStopBtn')
+    if (stop) {
+      stop.hidden = !(previewProgress && previewStop)
+      stop.onclick = previewStop
+    }
   }
   const el = bar()
   if (!el) return
@@ -48,6 +57,12 @@ function renderProgress(): void {
 /** The preview's progress (`text` null: nothing to say). Cleared when the preview is done. */
 export function setPreviewProgress(text: string | null, pct: number | null = null): void {
   previewProgress = text ? { text, pct } : null
+  renderProgress()
+}
+
+/** Offer a Stop button on the preview's progress chip (null: take it away). */
+export function setPreviewStop(stop: (() => void) | null): void {
+  previewStop = stop
   renderProgress()
 }
 
@@ -75,6 +90,7 @@ export function setPreviewBusy(busy: boolean): void {
     dimTimer = window.setTimeout(() => applyDim(true), DIM_DELAY_MS)
   } else {
     applyDim(false)
+    previewStop = null
     setPreviewProgress(null)
   }
 }
@@ -85,6 +101,7 @@ export function resetPreviewBusy(): void {
   clearTimeout(dimTimer)
   bar()?.classList.toggle('active', runActive)
   applyDim(false)
+  previewStop = null
   setPreviewProgress(null)
 }
 

@@ -61,7 +61,7 @@ from ..sources import (
     resolve_archive,
 )
 from ..steps import AGGREGATE_SQL
-from ..worker import ENGINE, RUNNER, EngineCancelled, EngineCrashed, EngineSuperseded
+from ..worker import ENGINE, INSPECTOR, RUNNER, EngineCancelled, EngineCrashed, EngineSuperseded
 
 ROOT = Path(os.environ.get("DUCK_SOUP_ROOT", Path.home() / "duck-soup")).resolve()
 PIPELINE_DIR = ROOT / "pipelines"
@@ -223,7 +223,7 @@ def _http_pending(result, client: str, signature: str) -> dict | None:
 
 
 def _client_gone(request: Request) -> Callable[[], bool]:
-    """An ENGINE.call `stale` check for a sync endpoint: true once the client stopped waiting
+    """An EngineWorker.call `stale` check for a sync endpoint: true once the client stopped waiting
     for the answer. Loading another config aborts the last one's inspects (abortInspects in
     api.ts), so the ones still queued for the worker are skipped instead of run."""
     def gone() -> bool:
@@ -245,7 +245,7 @@ def inspect_source(req: InspectRequest, request: Request) -> dict:
     if pending:
         return pending
     try:
-        found = ENGINE.call("inspect", req.source, stale=_client_gone(request))
+        found = INSPECTOR.call("inspect", req.source, stale=_client_gone(request))
     except EngineSuperseded:
         return {"ok": False, "stale": True, "error": "no longer needed"}
     except Exception as e:
@@ -562,6 +562,19 @@ def preview(req: PreviewRequest) -> dict:
         }
 
 
+class PreviewCancelRequest(BaseModel):
+    client: str
+
+
+@app.post("/api/preview/cancel")
+def cancel_preview(req: PreviewCancelRequest) -> dict:
+    """Stop the client's preview (the editor's Stop button on a slow one): a new ticket makes
+    one still waiting for the worker stale, and the running one is interrupted. Either answers
+    `stale: true`; the worker stays up."""
+    _preview_ticket(req.client)
+    return {"ok": True}
+
+
 @app.get("/api/progress")
 def progress(client: str | None = None) -> dict:
     """How far along the client's preview and the run in progress are, in percent of their
@@ -845,7 +858,7 @@ def inspect_file(req: InspectFileRequest, request: Request) -> dict:
 
     try:
         if fmt == "postgres":
-            layers, default_crs = ENGINE.call("layers", {"kind": "postgres", "path": uri}, stale=gone)
+            layers, default_crs = INSPECTOR.call("layers", {"kind": "postgres", "path": uri}, stale=gone)
             return {"ok": True, "layers": layers, "default_crs": default_crs}
 
         fwd_path = str(resolved_path).replace("\\", "/")
@@ -864,7 +877,7 @@ def inspect_file(req: InspectFileRequest, request: Request) -> dict:
             # Native read_parquet(), not GDAL's ST_Read_Meta (no Parquet driver in the
             # bundled GDAL build — see the sources package docstring). No layer concept
             # for a single flat Parquet file, so just report the CRS if one is embedded.
-            _, crs = ENGINE.call("layers", {"kind": "parquet", "path": fwd_path}, stale=gone)
+            _, crs = INSPECTOR.call("layers", {"kind": "parquet", "path": fwd_path}, stale=gone)
             return {"ok": True, "layers": [], "default_crs": crs}
         elif fmt == "wfs" or uri.upper().startswith("WFS:"):
             layers, default_crs = list_wfs_layers(uri, req.headers)
@@ -893,10 +906,10 @@ def inspect_file(req: InspectFileRequest, request: Request) -> dict:
             names = archive_layers(extract_archive(target), fmt, req.member)
             if names:  # several shapefiles: each is a layer
                 first = resolve_archive(target, fmt, req.member, names[0])
-                _, default_crs = ENGINE.call("layers", {"kind": "gdal", "path": first}, stale=gone)
+                _, default_crs = INSPECTOR.call("layers", {"kind": "gdal", "path": first}, stale=gone)
                 return {"ok": True, "layers": names, "default_crs": default_crs}
             target = resolve_archive(target, fmt, req.member)
-        layers, default_crs = ENGINE.call("layers", {"kind": "gdal", "path": target}, stale=gone)
+        layers, default_crs = INSPECTOR.call("layers", {"kind": "gdal", "path": target}, stale=gone)
         return {"ok": True, "layers": layers, "default_crs": default_crs}
     except EngineSuperseded:
         return {"ok": False, "stale": True, "error": "no longer needed", "layers": [], "default_crs": None}

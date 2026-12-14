@@ -302,6 +302,47 @@ def test_a_slow_preview_reports_its_progress(tmp_path):
     pytest.fail(f"no progress from {tries} previews in a row")
 
 
+def test_the_stop_button_stops_a_slow_preview(tmp_path):
+    # /api/preview/cancel (the progress chip's Stop) interrupts the client's running preview,
+    # which answers stale; the worker stays up for the next one.
+    from duck_soup.worker import ENGINE
+    client = TestClient(app)
+    config = _config(tmp_path, _ENDLESS)
+    thread, body = _post_in_background(client, "/api/preview", {"config": config, "limit": 5, "client": "tab-s"})
+    _wait_until(lambda: ENGINE._busy and ENGINE._tag == ("preview", "tab-s"), 60)
+    pid = ENGINE._proc.pid
+    assert client.post("/api/preview/cancel", json={"client": "tab-s"}).json()["ok"]
+    thread.join(30)
+    assert not thread.is_alive()
+    assert body["stale"] is True
+    assert ENGINE._proc.pid == pid and ENGINE._proc.is_alive()
+
+
+def test_an_inspect_answers_while_a_preview_runs(tmp_path):
+    # Inspects and layer lists have their own worker (INSPECTOR): a slow preview on ENGINE
+    # used to hold up every source card until it finished.
+    from duck_soup.worker import ENGINE
+
+    client = TestClient(app)
+    config = _config(tmp_path, _ENDLESS)
+    source = config["pipelines"][0]["sources"][0]
+    thread, body = _post_in_background(
+        client, "/api/preview", {"config": config, "limit": 5, "client": "tab-i"},
+    )
+    try:
+        _wait_until(lambda: ENGINE._busy and ENGINE._tag == ("preview", "tab-i"), 60)
+        found = client.post("/api/inspect", json={"source": source}).json()
+        assert found["ok"], found
+        assert "name" in [c["name"] for c in found["columns"]]
+        layers = client.post("/api/inspect_file", json={"uri": source["uri"], "format": "geojson"}).json()
+        assert layers["ok"] and layers["layers"] == ["pts"], layers
+        assert ENGINE._busy  # the preview is still running
+    finally:
+        ENGINE.interrupt(("preview", "tab-i"))
+        thread.join(10)
+    assert body["stale"] is True
+
+
 def test_an_urgent_call_goes_before_the_waiting_ones():
     # A preview mustn't queue behind a just-loaded config's inspects (EngineWorker._turn).
     import threading

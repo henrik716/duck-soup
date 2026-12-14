@@ -1618,8 +1618,21 @@ button.status:hover { filter: brightness(1.25); }
   /* the accent tint over the panel colour: opaque, so the table under it doesn't show through */
   background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--panel-solid);
   border: 1px solid var(--accent-soft-border); box-shadow: 0 4px 14px rgb(0 0 0 / 0.12);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  display: flex; align-items: center; gap: 10px;
 }
+.busy-label[hidden] { display: none; }
+#busyText { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+/* A slow preview's way out (busy.ts): the chip lets clicks through, its button doesn't. */
+.busy-stop {
+  pointer-events: auto; flex-shrink: 0; padding: 1px 10px; border-radius: 999px; cursor: pointer;
+  font: inherit; color: var(--warn); background: transparent; border: 1px solid currentColor;
+}
+.busy-stop:hover, .busy-stop:focus-visible { background: rgb(var(--warn-rgb) / 0.12); }
+.busy-stop[hidden] { display: none; }
+
+/* A message in place of the preview's rows (table.ts showTableNote), e.g. a stopped preview. */
+.table-note { padding: 12px; font-size: 12px; color: var(--muted); }
+.table-note p { margin: 0 0 8px; }
 
 /* Stale results are dimmed only after a grace period (see busy.ts) so fast local
    previews do not flash the table. */

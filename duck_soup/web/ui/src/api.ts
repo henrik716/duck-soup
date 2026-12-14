@@ -132,6 +132,15 @@ export async function fetchProgress(): Promise<ProgressResponse> {
   return r.json()
 }
 
+/** Stops this tab's preview; its /api/preview request then answers `stale: true`. */
+export async function cancelPreview(): Promise<void> {
+  await fetch('/api/preview/cancel', {
+    method: 'POST',
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ client: CLIENT_ID }),
+  })
+}
+
 /** An http_lookup step's request for the first row reaching it, and its response. */
 export async function httpSample(config: Config, pipeline_idx: number, step: number): Promise<HttpSampleResponse> {
   const r = await fetch('/api/http_sample', {

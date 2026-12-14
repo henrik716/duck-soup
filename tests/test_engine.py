@@ -420,6 +420,21 @@ def test_line_overlay_source_ending_near_a_line_end_leaves_no_sliver(tmp_path):
     assert rows == [("x", "LINESTRING (0 0, 10 0)")]
 
 
+def test_line_overlay_repeated_source_geometry_keeps_the_first_row(tmp_path):
+    # An export with one row per location of an object, each with the whole object's
+    # geometry (NVDB's since late 2026): the copies are skipped, and the piece still takes
+    # the first of them in row order, as when every copy was intersected.
+    base = [("main", _line((0, 0), (20, 0)))]
+    long = _line((5, 0), (15, 0))
+    other = [("first", long), ("second", long), ("short", _line((5, 0), (8, 0))), ("third", long)]
+    rows = _step_output(
+        tmp_path, base, other,
+        [{"type": "line_overlay", "source": "other", "fields": {"ds2": "name"}}],
+        "SELECT ds2, round(ST_XMin(geom)), round(ST_XMax(geom)) FROM t ORDER BY ST_XMin(geom)",
+    )
+    assert rows == [(None, 0, 5), ("first", 5, 15), (None, 15, 20)]
+
+
 def test_line_overlay_handles_3d_lines_and_keeps_their_z(tmp_path):
     # ST_LineLocatePoint used to crash the whole process (no Python error) on lines with Z,
     # which is what NVDB's road network exports are.

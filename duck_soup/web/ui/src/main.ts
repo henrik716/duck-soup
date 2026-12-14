@@ -3,7 +3,7 @@ import './styles.css'
 import {
   fetchMeta, fetchVersion, fetchPipelineNames, fetchPipeline, savePipeline,
   abortInspects, validateConfig, previewConfig, runConfig, cancelRun, exportScript, fetchPlan, fetchCounts,
-  fetchProgress,
+  fetchProgress, cancelPreview,
 } from './api'
 import { initMap, updateMap, getMapBounds, onViewChange, onFeatureSelect, selectFeature, hoverFeature } from './map'
 import { initLayout } from './layout'
@@ -18,8 +18,8 @@ import { buildMetadataSection } from './metadata'
 import { collectConfig, hydrate } from './config-io'
 import { showToast } from './toast'
 import { closeFileExplorer, openFileExplorer } from './file-explorer'
-import { updateTable, showTableError, onRowSelect, onRowHover, selectTableRow } from './table'
-import { setPreviewBusy, resetPreviewBusy, setRunBusy, setPreviewProgress, setRunProgress } from './busy'
+import { updateTable, showTableError, showTableNote, onRowSelect, onRowHover, selectTableRow } from './table'
+import { setPreviewBusy, resetPreviewBusy, setRunBusy, setPreviewProgress, setPreviewStop, setRunProgress } from './busy'
 import { initHistory, wireHistoryShortcuts, pushSnapshot, clearHistory } from './history'
 import { openPasteYamlModal } from './paste-yaml'
 import { initTheme, toggleTheme, getTheme, onThemeChange } from './theme'
@@ -58,6 +58,9 @@ let previewSeq = 0
 let previewLimit = 1000
 // Above this many preview features, warn that the map/table may get slow (the limit itself is uncapped).
 const PREVIEW_WARN_LIMIT = 20000
+// After this long a preview's progress chip offers a Stop button (busy.ts): a step that
+// suddenly has much more to do (a source that grew tenfold) otherwise looks like a hang.
+const SLOW_PREVIEW_S = 10
 let bboxMode = false
 let bboxMoveTimer = 0
 let lastErrorDetail = ''
@@ -508,6 +511,7 @@ function sourcePreviewConfig(cfg: Config, sourceId: string): Config | null {
 async function showPreview(request: () => Promise<PreviewResponse>, activeStep?: unknown): Promise<void> {
   const seq = ++previewSeq
   setPreviewBusy(true)
+  setPreviewStop(null)
   // A slow preview takes seconds: count them in the status rather than leave it on "valid"
   // while nothing seems to happen, with DuckDB's percentage once it reports one (it does
   // after a query has run for a moment). Not while it shows a source's download or
@@ -516,9 +520,15 @@ async function showPreview(request: () => Promise<PreviewResponse>, activeStep?:
   let ticking = false
   let progressAt = 0
   let pct: number | null = null
+  let stopOffered = false
   const ticker = window.setInterval(() => {
     const secs = Math.floor((Date.now() - started) / 1000)
-    if (seq !== previewSeq || secs < 1 || Date.now() - progressAt < 2500) return
+    if (seq !== previewSeq) return
+    if (secs >= SLOW_PREVIEW_S && !stopOffered) {
+      stopOffered = true
+      setPreviewStop(() => stopPreview(started))
+    }
+    if (secs < 1 || Date.now() - progressAt < 2500) return
     ticking = true
     const text = `previewing… ${pct != null ? `${pct}% · ` : ''}${secs}s`
     setStatus('busy', text)
@@ -556,6 +566,22 @@ async function showPreview(request: () => Promise<PreviewResponse>, activeStep?:
     clearInterval(ticker)
     setPreviewBusy(false)
   }
+}
+
+/** The progress chip's Stop button: drop the preview in progress (started at `started`) and
+ *  have the server interrupt it. The next change previews again, like the note says. */
+function stopPreview(started: number): void {
+  previewSeq++ // the running showPreview drops whatever it gets back
+  void cancelPreview()
+  setPreviewStop(null)
+  setPreviewProgress(null)
+  setStatus('idle', 'preview stopped')
+  const secs = Math.round((Date.now() - started) / 1000)
+  showTableNote(
+    `Preview stopped after ${secs} s. It previews again when you change the pipeline. ` +
+    'To find a slow step, preview the steps before it one by one.',
+    { label: 'Preview again', onClick: () => { void runPreview() } },
+  )
 }
 
 // ---- save ----

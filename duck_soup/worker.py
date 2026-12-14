@@ -6,9 +6,10 @@ all. Here it only kills a worker: the call raises EngineCrashed with the exit co
 last log lines, and the next call starts a fresh worker. The server itself never opens a
 DuckDB connection.
 
-Two long-lived workers, each taking one call at a time: ENGINE for the editor's interactive
-work (inspect, preview, row counts) and RUNNER for runs, so a long run doesn't hold up
-previews, and cancelling one (EngineWorker.cancel) only kills the run. Converting a large
+Three long-lived workers, each taking one call at a time: ENGINE for previews and row
+counts, INSPECTOR for a source's columns and a file's layer list, and RUNNER for runs. So a
+long run doesn't hold up previews, a slow preview doesn't hold up the source cards, and
+cancelling a run (EngineWorker.cancel) only kills the run. Converting a large
 csv/xlsx to Parquet gets a worker of its own per file (sources.prepare._prepare_job): it
 takes long enough that it would hold up ENGINE too, and starting a process is cheap next to it.
 
@@ -37,6 +38,8 @@ _CRASH_LOG_LINES = 3
 _POLL_INTERVAL = 0.5
 # How often a worker checks how far its running query is (seconds), see EngineWorker.progress.
 _PROGRESS_INTERVAL = 0.5
+# How often a worker repeats an interrupt until the call it's for has ended (seconds).
+_INTERRUPT_RETRY = 0.1
 # How long a new worker may take to start (import the engine, load nothing yet).
 _START_TIMEOUT = 60.0
 
@@ -282,8 +285,13 @@ def _serve(conn, interrupt_event, interrupt_target) -> None:
         while True:
             interrupt_event.wait()
             interrupt_event.clear()
-            if interrupt_target.value == current[0] != 0:
+            # Again and again until the call ends: an interrupt only stops a query that is
+            # running, so one that lands between two of the call's queries (or before its
+            # first) would otherwise be lost and the call run on to the end.
+            target = interrupt_target.value
+            while target == current[0] != 0:
                 interrupt_all()
+                time.sleep(_INTERRUPT_RETRY)
 
     def watch_progress() -> None:
         last = None
@@ -524,4 +532,5 @@ def run_once(task: str, payload: Any, log: Callable[[str], None] | None = None, 
 
 # The server's workers, each started on first use.
 ENGINE = EngineWorker("duck-soup-engine")
+INSPECTOR = EngineWorker("duck-soup-inspector")
 RUNNER = EngineWorker("duck-soup-runner")

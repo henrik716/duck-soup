@@ -166,6 +166,29 @@ export function showTableError(message: string): void {
   }</div>`
 }
 
+/** A message in place of the rows (not an error), with an optional button under it. */
+export function showTableNote(message: string, action?: { label: string; onClick: () => void }): void {
+  const container = qs<HTMLElement>('#preview-table-container')
+  if (!container) return
+  currentPreviewRows = []
+  currentColsKey = ''
+  selectedRow = null
+  renderRowCount(0)
+  const note = document.createElement('div')
+  note.className = 'table-note'
+  const text = document.createElement('p')
+  text.textContent = message
+  note.append(text)
+  if (action) {
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.textContent = action.label
+    btn.addEventListener('click', action.onClick)
+    note.append(btn)
+  }
+  container.replaceChildren(note)
+}
+
 export function updateTable(rows: Record<string, unknown>[], limit = 0): void {
   const container = qs<HTMLElement>('#preview-table-container')
   if (!container) return

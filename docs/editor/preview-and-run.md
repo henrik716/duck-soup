@@ -20,8 +20,15 @@ preview panel, with the bar above the tabs filling up. A change made in the mean
 the preview: the running one is stopped and only the newest one is computed, so a burst of
 edits costs one preview, not one per edit.
 
-![A slow preview, 42% done](../assets/screenshots/preview-progress-light.png#only-light){ .screenshot .narrow loading=lazy }
-![A slow preview, 42% done](../assets/screenshots/preview-progress-dark.png#only-dark){ .screenshot .narrow loading=lazy }
+After 10 seconds the chip at the top of the preview panel also has a **Stop** button. It stops
+the preview, and the Data Table says so, with a **Preview again** button. The next change to
+the pipeline previews again too. A preview that suddenly takes minutes usually means a source
+has much more data than it had (a new export format, a service that now returns more rows): to
+find the step that has the most work to do, preview the steps one by one from the first.
+Inspecting a source and listing a file's layers don't wait for a running preview.
+
+![A slow preview, 42% done, with its Stop button](../assets/screenshots/preview-progress-light.png#only-light){ .screenshot .narrow loading=lazy }
+![A slow preview, 42% done, with its Stop button](../assets/screenshots/preview-progress-dark.png#only-dark){ .screenshot .narrow loading=lazy }
 
 A run shows the same while it's going (`running… query 42% · 63s`). It computes each step and
 writes each layer in a query of its own, and the percentage starts over for each.

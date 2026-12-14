@@ -864,8 +864,17 @@ def line_overlay_sql(prev: str, step: LineOverlay, log: Log, _ctx: StepContext) 
         )
     ),
     b AS (
+        -- Only the first of source lines with the same geometry: a later copy can never be
+        -- the first source line covering a piece (see `piece`), so it changes nothing but
+        -- costs a full intersection with every running line it touches. Exports with one
+        -- row per location of an object, each carrying the whole object's geometry (NVDB),
+        -- otherwise repeat a long multi-part line many times over.
         SELECT *, ST_Buffer(geom, {tol}, 8, 'CAP_FLAT', 'JOIN_ROUND', 1.0) AS __buf
-        FROM {src_view}
+        FROM (
+            SELECT * FROM {src_view}
+            WHERE geom IS NOT NULL
+            QUALIFY row_number() OVER (PARTITION BY ST_AsWKB(geom) ORDER BY __src_row) = 1
+        )
     ),
     stretch AS (
         -- Positions are found on a 2D copy of the line: ST_LineLocatePoint crashes the

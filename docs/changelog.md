@@ -7,6 +7,26 @@ loads or what it writes are listed under **Upgrading** at the top of each sectio
 To upgrade, see [Install](getting-started/install.md); `duck-soup --version` and the badge
 next to the editor's name show the version you're running.
 
+## 1.11 — 2026-12-14
+
+**Editor**
+
+- A preview that takes more than 10 seconds has a **Stop** button next to its progress, at
+  the top of the preview panel. It stops the preview, and the Data Table offers to preview
+  again. See [Preview and run](editor/preview-and-run.md). (1.11.0)
+- Inspecting a source and listing a file's layers no longer wait for a running preview. On a
+  slow pipeline, the source cards loaded until the preview was done. (1.11.0)
+- A preview replaced by a newer change always stops. When the stop came between two of the
+  preview's queries, it was lost, and the old preview went on to the end while the new one
+  waited. (1.11.0)
+
+**Steps**
+
+- [`line_overlay`](reference/steps.md#line_overlay) is much faster on a source that repeats
+  the same line on many rows. NVDB's CSV exports now have a row for each location of an
+  object, each with the object's whole geometry: the bruksklasse (902) step for one county
+  went from more than 8 minutes to under 30 seconds. The output is the same. (1.11.0)
+
 ## 1.10 — 2026-12-14
 
 **Sources**
