@@ -91,6 +91,11 @@ The card also shows warnings when something looks off:
 - **OGC API - Features**: set the uri to the API root. If you paste a full
   `/collections/{id}/items` URL, the editor trims it and fills in the collection.
 - **WFS**: the editor reads `GetCapabilities` and lists the feature types.
+- **Request headers**: a source read over HTTP (a web service, or a file with an `http(s)`
+  uri) has a **request headers** section under its uri, for an API key or a token. Write a
+  value as `${ENV_VAR}` to keep the key out of the YAML; see
+  [Request headers](../reference/sources.md#request-headers). It opens by itself when the
+  source has headers.
 - **Postgres**: set the uri to a connection string
   (`postgresql://user:pass@host:5432/dbname`) and pick the table.
 

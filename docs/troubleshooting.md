@@ -59,8 +59,9 @@
 
 ??? failure "A WFS, OGC API or ArcGIS REST source fails or returns nothing"
     1. Open the service URL in a browser. An error page, a login prompt or a timeout there
-       means the problem is the service, not the pipeline. duck soup can't send credentials,
-       so services that need a login or token won't work.
+       means the problem is the service, not the pipeline. A service that wants an API key
+       or a token takes it in the source's
+       [`headers`](reference/sources.md#request-headers); one behind a login page won't work.
     2. Check `layer`: the feature type (WFS), collection id (OGC API) or sublayer id (ArcGIS)
        must match exactly. The editor's layer dropdown lists the valid ones.
     3. For ArcGIS REST, test the `where` clause in the service's own query page. An invalid
@@ -172,8 +173,9 @@
   earlier steps. To run the same steps over two datasets, write two pipelines.
 - **No live run log.** The editor's run is one request, so its log appears when it ends
   (it can be cancelled any time). Use the CLI to follow a long job as it goes.
-- **No authentication for web services.** WFS, OGC API - Features and ArcGIS REST sources
-  are fetched without credentials. A WFS `uri` can carry an API key as a query parameter.
+- **No login flows for web services.** A source can send an API key or a token in its
+  [`headers`](reference/sources.md#request-headers), but not sign in through a login page
+  or OAuth.
 - **WFS isn't paged.** A feature type is fetched in one request, so a server's response limit
   can cut it short. Prefer `oapif` where the service offers it.
 - **Output is GeoPackage or GeoParquet only.** GeoParquet has no layers, so a multi-layer

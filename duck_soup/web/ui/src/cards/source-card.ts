@@ -1,5 +1,6 @@
 import { inspectSource, inspectFile, refreshSource, forgetInspects } from '../api'
-import { mkEl, val, wireCollapse, helpLink, docsUrl } from '../dom'
+import { mkEl, esc, val, wireCollapse, helpLink, docsUrl } from '../dom'
+import { readsOverHttp, cleanHeaders } from '../source-http'
 import { mutate } from '../history'
 import { META, SOURCE_SCHEMAS, EXT_FORMAT } from '../state'
 import { comboField, wireCombos, setComboOptions, ensureComboOption } from '../combo'
@@ -49,6 +50,55 @@ function detectTabularGeometryColumns(colNames: string[]): TabularGeometrySugges
   return null
 }
 
+const HEAD_STYLE = 'font-family:var(--mono);font-size:10px;color:var(--muted);letter-spacing:.1em;text-transform:uppercase;display:block;margin-bottom:6px'
+
+/** The card's request headers as {name: value}: only for a source read over HTTP, and only when
+ *  there are any. Used by collectPipelineDef and the card's own probes. */
+export function readSourceHeaders(c: Element): Record<string, string> | undefined {
+  if (!readsOverHttp(val(c, 'format'), val(c, 'uri'))) return undefined
+  const rows: Array<[string, string]> = [...c.querySelectorAll('[data-headers-list] .kv')].map(r => [
+    r.querySelector<HTMLInputElement>('[data-hl]')!.value,
+    r.querySelector<HTMLInputElement>('[data-hr]')!.value,
+  ])
+  return cleanHeaders(rows)
+}
+
+function addHeaderRow(c: HTMLElement, name: string, value: string, onChange: () => void): HTMLElement | null {
+  const box = c.querySelector<HTMLElement>('[data-headers-list]')
+  if (!box) return null
+  const r = mkEl('div', { className: 'kv' })
+  r.style.marginTop = '6px'
+  r.innerHTML = `<input data-hl placeholder="header, e.g. Authorization" value="${esc(name)}" spellcheck="false">
+    <span class="arrow">=</span>
+    <input data-hr placeholder="value, \${ENV_VAR} read when sent" value="${esc(value)}" spellcheck="false">
+    <button class="mini danger ghost" data-hdel aria-label="Remove this header"><i data-lucide="x" style="width:12px;height:12px"></i></button>`
+  r.querySelector('[data-hdel]')!.addEventListener('click', () => { r.remove(); onChange() })
+  r.querySelectorAll('input').forEach(i => i.addEventListener('input', onChange))
+  box.appendChild(r)
+  renderIcons(r)
+  return r
+}
+
+/** The headers list: shown only while the source is read over HTTP; edits re-run the probes. */
+function wireHeaders(c: HTMLElement, s: Partial<Source>, onChange: () => void): void {
+  const box = c.querySelector<HTMLDetailsElement>('[data-headers-box]')!
+  const fmt = c.querySelector<HTMLInputElement>('[data-k="format"]')!
+  const uri = c.querySelector<HTMLInputElement>('[data-k="uri"]')!
+  const toggle = () => { box.hidden = !readsOverHttp(fmt.value.trim(), uri.value) }
+  for (const el of [fmt, uri]) {
+    el.addEventListener('input', toggle)
+    el.addEventListener('change', toggle)
+  }
+  Object.entries(s.headers || {}).forEach(([name, value]) => addHeaderRow(c, name, value, onChange))
+  if (Object.keys(s.headers || {}).length) box.open = true
+  c.querySelector('[data-add-header]')!.addEventListener('click', e => {
+    e.stopPropagation()
+    addHeaderRow(c, '', '', onChange)?.querySelector('input')?.focus()
+    onChange()
+  })
+  toggle()
+}
+
 function buildSourceCardMarkup(s: Partial<Source>): string {
   return `
     <div class="item-head" style="cursor:pointer; user-select:none;">
@@ -77,6 +127,11 @@ function buildSourceCardMarkup(s: Partial<Source>): string {
           <button type="button" class="mini ghost data-browse-btn" title="Browse files" style="padding:10px;flex-shrink:0"><i data-lucide="folder"></i></button>
         </div>
       </label>
+      <details data-headers-box style="margin-top:8px" hidden>
+        <summary class="head" style="${HEAD_STYLE};cursor:pointer;display:list-item" title="Sent with every request to this source, e.g. an API key. A User-Agent here replaces duck soup's own.">request headers</summary>
+        <div data-headers-list></div>
+        <button type="button" class="mini ghost" data-add-header style="margin-top:6px"><i data-lucide="plus" style="width:12px;height:12px"></i> header</button>
+      </details>
       <div class="row" style="margin-top:8px">
         <label class="field grow">layer / typename / sheet / collection
           ${comboField('data-k="layer"', s.layer ?? '', [], '—')}
@@ -228,6 +283,7 @@ export function sourceCard(
     i.addEventListener('change', doInspectFile)
   })
   c.querySelector('[data-k="id"]')!.addEventListener('input', doInspect)
+  wireHeaders(c, s, () => { syncFn(); doInspectFile(); doInspect() })
   attachCrsFormatCheck(c.querySelector<HTMLInputElement>('[data-k="crs"]')!)
 
   if (s.uri) {
@@ -386,6 +442,7 @@ function createInspectors(
       const xField = val(c, 'x_field')
       const yField = val(c, 'y_field')
       const geomField = val(c, 'geom_field')
+      const headers = readSourceHeaders(c)
       updateReaderNote(c, null)
       if (!id || !uri) { updateSourceBadge(c, null); updateCrsWarning(c, null); return }
       if (format === 'wfs' && !layer) {
@@ -417,6 +474,7 @@ function createInspectors(
         ...(xField ? { x_field: xField } : {}),
         ...(yField ? { y_field: yField } : {}),
         ...(geomField ? { geom_field: geomField } : {}),
+        ...(headers ? { headers } : {}),
       } as Source
       lastSource = srcObj
       // Keep showing the last progress text while asking again, not a flash of "inspecting…".
@@ -520,7 +578,7 @@ function createInspectors(
         } catch { /* keep as-is */ }
       }
       try {
-        const d = await inspectFile(inspectUri, format)
+        const d = await inspectFile(inspectUri, format, readSourceHeaders(c))
         if (!c.isConnected) return  // another config was loaded
         if (d.pending && d.progress) {
           // A remote file still downloading in the background: show it, and ask again.

@@ -7,6 +7,22 @@ loads or what it writes are listed under **Upgrading** at the top of each sectio
 To upgrade, see [Install](getting-started/install.md); `duck-soup --version` and the badge
 next to the editor's name show the version you're running.
 
+## 1.9 — 2026-12-14
+
+**Sources**
+
+- A source read over HTTP (`wfs`, `oapif`, `arcgis_rest`, or a file with an `http(s)` `uri`)
+  can send request headers, for a service that wants an API key or a token. `${ENV_VAR}` in
+  a value is read from the environment when the request is sent, so the key stays out of the
+  YAML. In the editor, the source card has a **request headers** section under the uri. See
+  [Request headers](reference/sources.md#request-headers). (1.9.0)
+- Remote sources and web services are requested as `duck-soup/<version>`, and so are
+  `http_lookup` steps that don't set their own `User-Agent`. Some services refuse the
+  generic agent of Python's `requests` library: overpass-api.de answered it with a *Your
+  queries are permanently banned* message, which a `json` source then failed to read
+  (*Referenced column "elements" not found*). If such a message is already downloaded, click
+  **refresh** on the source card. (1.9.0)
+
 ## 1.8 — 2026-10-29 to 2026-12-03
 
 !!! warning "Upgrading"

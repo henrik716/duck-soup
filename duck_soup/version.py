@@ -70,7 +70,8 @@ def latest_version(force: bool = False) -> str | None:
         latest: str | None = None
         try:
             import requests
-            r = requests.get(PYPI_URL, timeout=_TIMEOUT)
+            from .http_headers import with_user_agent
+            r = requests.get(PYPI_URL, headers=with_user_agent(), timeout=_TIMEOUT)
             r.raise_for_status()
             latest = str(r.json()["info"]["version"])
         except Exception:

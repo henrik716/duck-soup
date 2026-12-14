@@ -224,7 +224,8 @@ geocoding addresses with an address-search API, say.
 - **Be polite to the API.** `max_rate` (requests per second, default 10), `concurrency`
   (requests at once, default 4) and `timeout` (seconds, default 30). `headers` sets request
   headers; `${ENV_VAR}` in a value is read from the environment when the request is sent, so
-  an API key stays out of the YAML (and out of the cache).
+  an API key stays out of the YAML (and out of the cache). Requests go out as
+  `User-Agent: duck-soup/<version>` unless `headers` sets a `User-Agent` of its own.
 
 In the editor, a preview only looks up the first `preview_limit` rows reaching the step
 (default 100); the rest continue without a response. It never waits on the network while

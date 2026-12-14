@@ -242,7 +242,23 @@ def test_inspect_file_oapif_lists_collection_ids(client, monkeypatch):
     assert body["default_crs"] == "EPSG:4326"
     # The bare URL returns the server's HTML front-end, so the JSON Accept header matters.
     assert captured["url"] == "https://host/oapif/collections"
-    assert captured["headers"] == {"Accept": "application/json"}
+    assert captured["headers"]["Accept"] == "application/json"
+    assert captured["headers"]["User-Agent"].startswith("duck-soup/")
+
+
+def test_inspect_file_sends_the_sources_headers(client, monkeypatch):
+    captured = {}
+
+    def fake_get(url, **kwargs):
+        captured.update(kwargs.get("headers") or {})
+        return _FakeJsonResponse({"collections": [{"id": "fylke"}]})
+
+    monkeypatch.setattr("requests.get", fake_get)
+    r = client.post("/api/inspect_file", json={
+        "uri": "https://host/oapif/", "format": "oapif", "headers": {"X-Key": "1"},
+    })
+    assert r.json()["layers"] == ["fylke"]
+    assert captured["X-Key"] == "1" and captured["Accept"] == "application/json"
 
 
 def test_inspect_file_arcgis_rest_lists_layers_and_tables(client, monkeypatch):

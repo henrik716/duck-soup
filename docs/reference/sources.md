@@ -46,6 +46,7 @@ Derived sources take their geometry from their source, so flatten that source.
 | `geom_field` | `csv`, `xlsx`, `json` | — | Build geometry from a WKT, hex-WKB or GeoJSON column. |
 | `where` | `arcgis_rest` | `1=1` | Filter evaluated by the ArcGIS server. See [ArcGIS REST](#arcgis-rest). |
 | `page_size` | `arcgis_rest`, `oapif` | `2000` | Features per request while paging. |
+| `headers` | `wfs`, `oapif`, `arcgis_rest`, remote files | — | Request headers, e.g. an API key. See [Request headers](#request-headers). |
 
 Other formats ignore these keys.
 
@@ -213,6 +214,8 @@ A file-based source (`gpkg`, `geojson`, `shp`, `flatgeobuf`, `gml`, `fgdb`, `csv
   newer download is removed an hour later, so a run that's still reading it, in the editor
   or in another `duck-soup run`, isn't disrupted.
 - `parquet` URLs are read directly by DuckDB, which handles partial reads itself.
+- A remote file can send [request headers](#request-headers), e.g. an API key. Each set of
+  headers gets its own download, since another key can return another file.
 
 ## Databases
 
@@ -268,7 +271,7 @@ coordinates in the CRS you declared, never in silently swapped axes.
 Always fetched as CRS84 (EPSG:4326), so leave `crs` out or set it to EPSG:4326. Pages through
 `/collections/{layer}/items` until done.
 
-Services that need authentication aren't supported.
+A service that needs an API key or a token takes it in [`headers`](#request-headers).
 
 ### ArcGIS REST
 
@@ -284,5 +287,32 @@ Services that need authentication aren't supported.
 Always fetched as EPSG:4326. `uri` can be the service root (with `layer` set) **or** the full
 `…/FeatureServer/3` URL (with no `layer`), but not both.
 
-Services that need a login or token aren't supported: requests are sent without
-authentication.
+A service that needs a token takes it in [`headers`](#request-headers), e.g.
+`X-Esri-Authorization: Bearer ${ARCGIS_TOKEN}`.
+
+## Request headers
+
+A source read over HTTP (`wfs`, `oapif`, `arcgis_rest`, or a file with an `http(s)` `uri`)
+can send its own request headers, for a service that wants an API key or a token:
+
+```yaml
+- id: ponds
+  format: oapif
+  uri: https://api.example.org/features
+  layer: ponds
+  headers:
+    X-API-Key: ${PONDS_API_KEY}
+```
+
+- **`${ENV_VAR}`** in a value is read from the environment when the request is sent, so the
+  key stays out of the YAML. An unset variable fails the read and names it. A value written
+  out in full is stored in the YAML as it is, so don't commit one with a real key.
+- Every request for the source sends them: the layer list in the editor, previews, the
+  download of a remote file and each page of a paged service.
+- **User-Agent**: duck soup identifies itself as `duck-soup/<version>`. A `User-Agent` in
+  `headers` replaces it.
+- Downloads are kept per URL and headers as written, with `${ENV_VAR}`s unexpanded, so a
+  key never ends up in the cache folder's names.
+- Not for `postgres` (credentials go in the connection string), `parquet` URLs (read by
+  DuckDB itself) or a plain `.shp` URL (read by GDAL with its `.shx` and `.dbf`; use a
+  `.zip` of the shapefile instead). The YAML check says so.

@@ -31,7 +31,7 @@ def download_info(src: Source) -> dict | None:
     "downloaded 2 h ago · refresh" note. None when it isn't downloaded (yet)."""
     if not should_download(src.uri, src.format):
         return None
-    latest = latest_download(src.uri, src.format)
+    latest = latest_download(src.uri, src.format, src.headers)
     if latest is None:
         return None
     return {
@@ -82,7 +82,7 @@ def _needs_preparing(src: Source) -> bool:
         return False
     local = src.uri
     if should_download(src.uri, src.format):
-        latest = latest_download(src.uri, src.format)
+        latest = latest_download(src.uri, src.format, src.headers)
         if latest is None:
             return True
         local = str(latest)
@@ -100,7 +100,7 @@ def _prepare_job(src: Source, refresh: bool) -> None:
     try:
         local = src.uri
         if should_download(src.uri, src.format):
-            local = fetch_remote_file(src.uri, src.format, progress_key=key, fresh=refresh)
+            local = fetch_remote_file(src.uri, src.format, progress_key=key, fresh=refresh, headers=src.headers)
         if src.format in GDAL_TABULAR:
             extra = _tabular_open_extra(src)
             target = _tabular_cache_path(local, src.layer, extra)

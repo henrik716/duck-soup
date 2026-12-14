@@ -465,7 +465,7 @@ def test_fetch_wfs_requests_srsname_matching_source_crs(tmp_path: Path, monkeypa
     # two disagree (e.g. treating raw lon/lat degrees as UTM33N metres).
     calls: list[str] = []
 
-    def fake_get(url, timeout=None):
+    def fake_get(url, timeout=None, **kw):
         calls.append(url)
         return _FakeWfsResponse()
 
@@ -480,7 +480,7 @@ def test_fetch_wfs_requests_srsname_matching_source_crs(tmp_path: Path, monkeypa
 def test_fetch_wfs_omits_srsname_when_source_crs_unset(tmp_path: Path, monkeypatch):
     calls: list[str] = []
 
-    def fake_get(url, timeout=None):
+    def fake_get(url, timeout=None, **kw):
         calls.append(url)
         return _FakeWfsResponse()
 
@@ -495,7 +495,7 @@ def test_fetch_wfs_omits_srsname_when_source_crs_unset(tmp_path: Path, monkeypat
 def test_fetch_arcgis_rest_joins_service_root_and_layer(tmp_path: Path, monkeypatch):
     calls: list[tuple[str, dict]] = []
 
-    def fake_get(url, params=None, timeout=None):
+    def fake_get(url, params=None, timeout=None, **kw):
         calls.append((url, params))
         return _FakeGetResponse({"features": []})
 
@@ -510,7 +510,7 @@ def test_fetch_arcgis_rest_joins_service_root_and_layer(tmp_path: Path, monkeypa
 def test_fetch_arcgis_rest_full_endpoint_without_layer_unchanged(tmp_path: Path, monkeypatch):
     calls: list[tuple[str, dict]] = []
 
-    def fake_get(url, params=None, timeout=None):
+    def fake_get(url, params=None, timeout=None, **kw):
         calls.append((url, params))
         return _FakeGetResponse({"features": []})
 
@@ -535,7 +535,7 @@ def test_fetch_arcgis_rest_pages_until_short_batch(tmp_path: Path, monkeypatch):
     ]
     calls: list[dict] = []
 
-    def fake_get(url, params=None, timeout=None):
+    def fake_get(url, params=None, timeout=None, **kw):
         calls.append(params)
         return _FakeGetResponse(pages[len(calls) - 1])
 
@@ -567,7 +567,7 @@ def test_fetch_arcgis_rest_sample_stops_after_first_page(tmp_path: Path, monkeyp
     ]
     calls: list[dict] = []
 
-    def fake_get(url, params=None, timeout=None):
+    def fake_get(url, params=None, timeout=None, **kw):
         calls.append(params)
         return _FakeGetResponse(pages[len(calls) - 1])
 
@@ -1227,3 +1227,21 @@ def test_crs_extent_warning_accepts_geographic_crs_other_than_4326():
 def test_probe_crs_tells_geographic_projected_and_unknown(spatial_con, crs, expected):
     # 4807 is in grads, 2263 in feet, 3413/3031 polar stereographic (their origin is a pole).
     assert sources_mod.probe_crs(spatial_con, crs) is expected
+
+
+def test_remote_download_sends_duck_soups_user_agent(monkeypatch, _remote_cache):
+    # overpass-api.de answers the default python-requests agent with a 200 "banned" body.
+    sent = {}
+    monkeypatch.setattr(
+        "requests.get",
+        lambda url, **kw: sent.update(kw.get("headers") or {}) or _FakeStreamResponse(b"a\n1\n"),
+    )
+    sources_mod.fetch_remote_file("https://example.com/ua.csv", "csv", fresh=True)
+    assert sent["User-Agent"].startswith("duck-soup/")
+
+
+def test_with_user_agent_keeps_one_the_headers_already_name():
+    from duck_soup.http_headers import USER_AGENT, with_user_agent
+    assert with_user_agent() == {"User-Agent": USER_AGENT}
+    assert with_user_agent({"Accept": "x"}) == {"Accept": "x", "User-Agent": USER_AGENT}
+    assert with_user_agent({"user-agent": "mine"}) == {"user-agent": "mine"}

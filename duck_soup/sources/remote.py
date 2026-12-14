@@ -3,6 +3,7 @@ slow source work (downloads, conversions) for the editor."""
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -16,6 +17,7 @@ from typing import Callable
 import requests
 
 from ..config import Source
+from ..http_headers import request_headers
 from . import settings
 from .formats import DOWNLOADED
 
@@ -52,7 +54,7 @@ def _url_lock(uri: str) -> threading.Lock:
 _SUPERSEDED_GRACE = 3600.0  # seconds
 
 # Set by fresh_downloads() for the duration of a run: when it started (a download finished
-# before then is fetched again), and the downloads made during it, {uri: path}.
+# before then is fetched again), and the downloads made during it, {download_key: path}.
 _FRESH_AFTER: ContextVar[float | None] = ContextVar("duck_soup_fresh_after", default=None)
 _RUN_DOWNLOADS: ContextVar[dict[str, str] | None] = ContextVar("duck_soup_run_downloads", default=None)
 
@@ -67,7 +69,7 @@ def fresh_downloads(reuse: dict[str, str] | None = None, max_age: float | None =
     block started is used as it is (the editor's "reuse downloads", `duck-soup run
     --reuse-downloads`), since fetching a file again minutes after the last time is wasted.
 
-    Yields the block's downloads, {uri: path}. `reuse` seeds it with downloads made for this
+    Yields the block's downloads, {download_key: path}. `reuse` seeds it with downloads made for this
     run elsewhere: the editor downloads a run's files itself, then hands them to its engine
     worker (worker.py). Kept by path rather than compared by time, since Windows' clock
     ticks too coarsely to order a download against the start of a run."""
@@ -148,15 +150,15 @@ def download_remote_sources(sources: list[Source], log: Callable[[str], None] | 
     from concurrent.futures import ThreadPoolExecutor
     from contextvars import copy_context
 
-    todo = {(s.uri, s.format) for s in sources
+    todo = {(s.uri, s.format, tuple(sorted(s.headers.items()))) for s in sources
             if s.format in DOWNLOADED and should_download(s.uri, s.format)}
     if not todo:
         return
     # copy_context: each thread sees this run's fresh_downloads() setting.
     with ThreadPoolExecutor(max_workers=min(len(todo), 4)) as pool:
         futures = [
-            pool.submit(copy_context().run, fetch_remote_file, uri, fmt, log, uri)
-            for uri, fmt in sorted(todo)
+            pool.submit(copy_context().run, fetch_remote_file, uri, fmt, log, uri, headers=dict(h))
+            for uri, fmt, h in sorted(todo)
         ]
         for f in futures:
             f.result()
@@ -171,16 +173,27 @@ def remote_file_name(uri: str, fmt: str) -> str:
     return name if Path(name).suffix else f"{name}.{fmt}"
 
 
-def _url_dir(uri: str) -> Path:
-    return settings.REMOTE_CACHE_DIR / hashlib.sha1(uri.encode()).hexdigest()[:16]
+def download_key(uri: str, headers: dict[str, str] | None = None) -> str:
+    """What a download is cached and shared under: the URL, plus the source's `headers` as
+    written (their `${ENV_VAR}`s unexpanded, so no secret ends up in it) when it sets any,
+    since another API key or Accept header can get another file from the same URL."""
+    if not headers:
+        return uri
+    return uri + "\n" + json.dumps(sorted(headers.items()))
 
 
-def latest_download(uri: str, fmt: str) -> Path | None:
-    """The newest complete download of `uri` on disk (by any process), or None. Downloads sit
-    at <url hash>/<download time, ns>/<name>; one still in progress has no <name> yet."""
+def _url_dir(key: str) -> Path:
+    return settings.REMOTE_CACHE_DIR / hashlib.sha1(key.encode()).hexdigest()[:16]
+
+
+def latest_download(uri: str, fmt: str, headers: dict[str, str] | None = None) -> Path | None:
+    """The newest complete download of `uri` (with `headers`) on disk (by any process), or
+    None. Downloads sit at <key hash>/<download time, ns>/<name>; one still in progress has
+    no <name> yet."""
     name = remote_file_name(uri, fmt)
     try:
-        folders = [f for f in _url_dir(uri).iterdir() if f.is_dir() and f.name.isdigit()]
+        folders = [f for f in _url_dir(download_key(uri, headers)).iterdir()
+                   if f.is_dir() and f.name.isdigit()]
     except OSError:
         return None
     for folder in sorted(folders, key=lambda f: int(f.name), reverse=True):
@@ -210,6 +223,7 @@ def fetch_remote_file(
     log: Callable[[str], None] | None = None,
     progress_key: str | None = None,
     fresh: bool = False,
+    headers: dict[str, str] | None = None,
 ) -> str:
     """Download a remote file source to a local cache file (see settings.REMOTE_CACHE_DIR) and return
     its path, or the newest earlier download of it unless `fresh` or inside fresh_downloads().
@@ -226,22 +240,26 @@ def fetch_remote_file(
     editor server while a CLI run re-downloads, or the reverse) can't be replaced. Older
     downloads of the same URL are removed after _SUPERSEDED_GRACE.
 
+    `headers` (a source's, `${ENV_VAR}`s unexpanded) are sent with the request, and a
+    download is kept and shared per URL and headers (download_key).
+
     Progress is published under `progress_key` (default: `uri`), see source_progress."""
-    with _url_lock(uri):
+    dkey = download_key(uri, headers)
+    with _url_lock(dkey):
         run = _RUN_DOWNLOADS.get()
-        if run is not None and not fresh and uri in run and Path(run[uri]).is_file():
-            return run[uri]
-        latest = latest_download(uri, fmt)
+        if run is not None and not fresh and dkey in run and Path(run[dkey]).is_file():
+            return run[dkey]
+        latest = latest_download(uri, fmt, headers)
         fresh_after = _FRESH_AFTER.get()
         if latest and not fresh and (fresh_after is None or download_time(latest) > fresh_after):
             if run is not None:
-                run[uri] = str(latest)
+                run[dkey] = str(latest)
                 if log:
                     log(f"Using the download of {uri} from {_age(download_time(latest))} ago")
             return str(latest)
 
         name = remote_file_name(uri, fmt)
-        url_dir = _url_dir(uri)
+        url_dir = _url_dir(dkey)
         # The download time names the folder (latest_download picks the highest). Windows'
         # clock ticks every few ms, so step past a name another download already took.
         url_dir.mkdir(parents=True, exist_ok=True)
@@ -263,7 +281,7 @@ def fetch_remote_file(
         try:
             # (connect, read) timeouts: the read timeout is per socket read, not the whole
             # body, so a slow-to-start export that then streams steadily still gets through.
-            with requests.get(uri, stream=True, timeout=(30, 300)) as resp:
+            with requests.get(uri, stream=True, headers=request_headers(headers), timeout=(30, 300)) as resp:
                 resp.raise_for_status()
                 length = getattr(resp, "headers", {}).get("Content-Length")
                 # A per-request export (chunked, or a bogus `Content-Length: 0`) has no size.
@@ -287,7 +305,7 @@ def fetch_remote_file(
             except OSError:
                 pass
         if run is not None:
-            run[uri] = str(out)
+            run[dkey] = str(out)
         return str(out)
 
 

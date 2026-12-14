@@ -936,7 +936,7 @@ def run_config(
     written is appended to it: {"pipeline", "layer", "rows", "kind", "path"}, `kind` being
     "layer" or "rejects".
 
-    `downloads` ({uri: path}) are remote files already downloaded for this run, used
+    `downloads` ({sources.download_key: path}) are remote files already downloaded for this run, used
     rather than fetched again: the editor downloads a run's files itself, then hands the
     run to its engine worker (see worker.py and sources.download_remote_sources).
 

@@ -52,6 +52,7 @@ from .postgres import (
 )
 from .prepare import cached_read_note, download_info, prepare_source
 from .remote import (
+    download_key,
     download_remote_sources,
     download_time,
     fetch_remote_file,
@@ -79,7 +80,7 @@ from .tabular import (
 
 __all__ = [
     "GEOGRAPHIC_CRS", "attach_postgres", "cached_read_note", "crs_extent_warning", "probe_crs",
-    "download_info", "download_remote_sources", "download_time", "fetch_arcgis_rest",
+    "download_info", "download_key", "download_remote_sources", "download_time", "fetch_arcgis_rest",
     "fetch_oapif", "fetch_remote_file", "fetch_wfs", "fresh_downloads", "is_remote_uri",
     "large_file_reader_note", "latest_download", "list_arcgis_rest_layers",
     "list_gdal_layers", "list_oapif_collections", "list_postgres_tables", "list_wfs_layers",
@@ -162,7 +163,7 @@ def read_expr(
         # Native read_json(), not GDAL: its GeoJSON driver only takes FeatureCollections.
         uri = src.uri
         if con is not None and should_download(uri, fmt):
-            uri = fetch_remote_file(uri, fmt, log, progress_key=src.uri)
+            uri = fetch_remote_file(uri, fmt, log, progress_key=src.uri, headers=src.headers)
         base = _json_read_expr(uri, src.records)
         if not (src.x_field or src.geom_field):
             return base
@@ -177,7 +178,7 @@ def read_expr(
         # GDAL picks the driver from the path/extension; layer/sheet is optional.
         uri, layer = src.uri, src.layer
         if con is not None and should_download(uri, fmt):
-            uri = fetch_remote_file(uri, fmt, log, progress_key=src.uri)
+            uri = fetch_remote_file(uri, fmt, log, progress_key=src.uri, headers=src.headers)
         if fmt in MAY_HAVE_CURVES:
             uri, layer = _maybe_linearize(uri, layer, workdir, src.id, con, log)
         if con is not None and fmt in GDAL_VECTOR and needs_pyogrio_reader(uri):

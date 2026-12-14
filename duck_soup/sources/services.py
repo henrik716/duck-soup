@@ -11,6 +11,7 @@ from pathlib import Path
 import requests
 
 from ..config import Source
+from ..http_headers import request_headers
 
 # Short-lived in-memory cache for fetch_oapif, keyed by (root url, collection, bbox,
 # page_size). The web editor's schema-inspection sample and its live preview are two
@@ -63,7 +64,7 @@ def fetch_wfs(src: Source, workdir: Path) -> str:
         authority, code = src.crs.split(":", 1)
         params.append(("SRSNAME", f"urn:ogc:def:crs:{authority.upper()}::{code}"))
     url = p._replace(query=urlencode(params)).geturl()
-    resp = requests.get(url, timeout=300)
+    resp = requests.get(url, headers=request_headers(src.headers), timeout=300)
     resp.raise_for_status()
     out_path = workdir / f"{src.id}.gml"
     out_path.write_bytes(resp.content)
@@ -101,7 +102,7 @@ def fetch_arcgis_rest(src: Source, workdir: Path, sample: bool = False) -> str:
             "resultRecordCount": src.page_size,
             "returnGeometry": "true",
         }
-        resp = requests.get(query_url, params=params, timeout=120)
+        resp = requests.get(query_url, params=params, headers=request_headers(src.headers), timeout=120)
         resp.raise_for_status()
         payload = resp.json()
         batch = payload.get("features", [])
@@ -151,7 +152,7 @@ def fetch_oapif(
     """
     root = src.uri.rstrip("/")
     needed = None if (max_features is None and not sample) else (max_features or src.page_size)
-    cache_key = (root, src.layer, bbox, src.page_size)
+    cache_key = (root, src.layer, bbox, src.page_size, tuple(sorted(src.headers.items())))
 
     now = time.time()
     with _OAPIF_CACHE_LOCK:
@@ -171,7 +172,7 @@ def fetch_oapif(
     if bbox:
         west, south, east, north = bbox
         params["bbox"] = f"{west},{south},{east},{north}"
-    headers = {"Accept": "application/json"}
+    headers = request_headers({"Accept": "application/json", **src.headers})
     out_path = workdir / f"{src.id}.geojson"
 
     features = []
@@ -207,7 +208,7 @@ def fetch_oapif(
     return str(out_path)
 
 
-def list_wfs_layers(uri: str) -> tuple[list[str], str | None]:
+def list_wfs_layers(uri: str, headers: dict[str, str] | None = None) -> tuple[list[str], str | None]:
     """WFS feature types via GetCapabilities — more reliable than GDAL's WFS driver."""
     from urllib.parse import urlparse, urlencode, parse_qsl
     from xml.etree import ElementTree
@@ -220,7 +221,7 @@ def list_wfs_layers(uri: str) -> tuple[list[str], str | None]:
                 if k.lower() not in ("request", "service", "version")]
     qs_caps = urlencode(qs_clean + [("SERVICE", "WFS"), ("REQUEST", "GetCapabilities")])
     caps_url = p._replace(query=qs_caps).geturl()
-    resp = requests.get(caps_url, timeout=30)
+    resp = requests.get(caps_url, headers=request_headers(headers), timeout=30)
     resp.raise_for_status()
     root = ElementTree.fromstring(resp.content)
     for ns in ("http://www.opengis.net/wfs/2.0", "http://www.opengis.net/wfs"):
@@ -247,14 +248,14 @@ def list_wfs_layers(uri: str) -> tuple[list[str], str | None]:
     return layers, default_crs
 
 
-def list_oapif_collections(uri: str) -> list[str]:
+def list_oapif_collections(uri: str, headers: dict[str, str] | None = None) -> list[str]:
     """Collection ids from an OGC API - Features endpoint.
 
     The plain URL without an Accept header returns the server's HTML front-end, not data.
     """
     resp = requests.get(
         f"{uri.rstrip('/')}/collections",
-        headers={"Accept": "application/json"},
+        headers=request_headers({"Accept": "application/json", **(headers or {})}),
         timeout=30,
     )
     resp.raise_for_status()
@@ -262,9 +263,9 @@ def list_oapif_collections(uri: str) -> list[str]:
     return [c["id"] for c in data.get("collections", []) if c.get("id")]
 
 
-def list_arcgis_rest_layers(uri: str) -> list[dict]:
+def list_arcgis_rest_layers(uri: str, headers: dict[str, str] | None = None) -> list[dict]:
     """Sublayers (and standalone tables) from ArcGIS REST's service-info endpoint."""
-    resp = requests.get(f"{uri.rstrip('/')}?f=json", timeout=30)
+    resp = requests.get(f"{uri.rstrip('/')}?f=json", headers=request_headers(headers), timeout=30)
     resp.raise_for_status()
     data = resp.json()
     if "error" in data:

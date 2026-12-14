@@ -23,6 +23,8 @@ export interface Source {
   x_field?: string
   y_field?: string
   geom_field?: string
+  /** Request headers for a source read over HTTP; values may hold ${ENV_VAR}. */
+  headers?: Record<string, string>
 }
 
 export interface DerivedSource {

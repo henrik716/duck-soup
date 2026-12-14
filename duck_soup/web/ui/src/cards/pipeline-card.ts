@@ -9,7 +9,7 @@ import {
 import { showToast } from '../toast'
 import { attachCrsFormatCheck } from '../validation'
 import { openStepGalleryModal } from '../step-gallery'
-import { sourceCard } from './source-card'
+import { sourceCard, readSourceHeaders } from './source-card'
 import { wireSourceUpload } from './source-upload'
 import { derivedSourceCard } from './derived-source-card'
 import { stepCard, KINDS_WITH_REJECTS, readAggregates, readAttributes, readByKeys, readDuplicateColumns } from './step-card'
@@ -643,6 +643,8 @@ export function collectPipelineDef(card: HTMLElement): PipelineDef {
     if (mv && !mv.checked) s.make_valid = false
     const f2d = c.querySelector<HTMLInputElement>('[data-k="force_2d"]')
     if (f2d?.checked) s.force_2d = true
+    const headers = readSourceHeaders(c)
+    if (headers) s.headers = headers
     return s as Source
   }).filter(s => s.id && s.uri)
 

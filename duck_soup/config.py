@@ -43,6 +43,9 @@ SPATIAL_FORMATS = {
 # Tabular formats whose geometry can be built from columns (x_field/y_field/geom_field).
 TABULAR_GEOM_FORMATS = ("xlsx", "csv", "json")
 
+# Web services fetched over HTTP (see sources/services.py).
+HTTP_SERVICE_FORMATS = ("wfs", "arcgis_rest", "oapif")
+
 # Formats that take `header_row`.
 HEADER_ROW_FORMATS = ("xlsx", "csv")
 
@@ -115,6 +118,13 @@ class Source(BaseModel):
     geom_field: Optional[str] = Field(
         None, description="Column holding WKT/WKB/GeoJSON geometry (xlsx/csv/json only)"
     )
+    # Sources read over HTTP
+    headers: dict[str, str] = Field(
+        default_factory=dict,
+        description="Request headers (web services and http(s) files); ${ENV_VAR} in a value "
+        "is read from the environment when the request is sent, so API keys stay out of the "
+        "YAML. A User-Agent here replaces duck soup's own",
+    )
 
     @property
     def has_geometry(self) -> bool:
@@ -123,6 +133,26 @@ class Source(BaseModel):
         if (self.x_field and self.y_field) or self.geom_field:
             return True
         return self.format in SPATIAL_FORMATS
+
+    @model_validator(mode="after")
+    def _check_headers(self):
+        if not self.headers:
+            return self
+        if self.format in HTTP_SERVICE_FORMATS:
+            return self
+        remote = self.uri.lower().startswith(("http://", "https://"))
+        if self.format in ("postgres", "parquet") or not remote:
+            raise ValueError(
+                f"Source '{self.id}': headers are only sent when a source is read over HTTP "
+                "(wfs, arcgis_rest, oapif, or a file with an http(s) uri)"
+            )
+        from urllib.parse import urlparse
+        if self.format == "shp" and urlparse(self.uri).path.lower().endswith(".shp"):
+            raise ValueError(
+                f"Source '{self.id}': headers can't be sent with a remote .shp, which GDAL reads "
+                "together with its .shx and .dbf; point the uri at a .zip of the shapefile instead"
+            )
+        return self
 
     @model_validator(mode="after")
     def _check_arcgis_rest_crs(self):

@@ -20,8 +20,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
-import re
 import sqlite3
 import threading
 import time
@@ -33,6 +31,7 @@ import requests
 from .config import HttpLookup, _URL_PLACEHOLDER
 from .sources import settings
 from .sql_util import quote_ident as _ident, quote_literal as _lit
+from .http_headers import resolve_headers, with_user_agent
 
 # A failed request (no response, 429, 5xx) is worth trying again: a run always does, a
 # preview once its failure is this old (seconds), so a dead API isn't asked on every edit.
@@ -185,18 +184,6 @@ def _store(con: sqlite3.Connection, lock: threading.Lock, url: str, headers: dic
 
 # ---- fetching ---------------------------------------------------------------
 
-_ENV_VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
-
-
-def resolve_headers(headers: dict[str, str]) -> dict[str, str]:
-    def env(m: re.Match) -> str:
-        if m.group(1) not in os.environ:
-            raise ValueError(f"http_lookup header uses ${{{m.group(1)}}}, which isn't set in the environment")
-        return os.environ[m.group(1)]
-
-    return {k: _ENV_VAR.sub(env, v) for k, v in headers.items()}
-
-
 def job_spec(step: HttpLookup, urls: list[str]) -> dict:
     """What a fetch needs, as plain data (it crosses the worker pipe)."""
     return {
@@ -228,7 +215,7 @@ def _get(url: str, headers: dict, timeout: float, limit: _RateLimit, cancel: thr
             return result
         limit.wait()
         try:
-            resp = requests.get(url, headers=headers, timeout=timeout)
+            resp = requests.get(url, headers=with_user_agent(headers), timeout=timeout)
             result = (resp.status_code, resp.text)
             if not _failed(resp.status_code):
                 return result

@@ -817,6 +817,7 @@ async def upload_file(file: UploadFile = File(...), relpath: str = Form("")) -> 
 class InspectFileRequest(BaseModel):
     uri: str
     format: str
+    headers: dict[str, str] = {}
 
 
 @app.post("/api/inspect_file")
@@ -856,20 +857,20 @@ def inspect_file(req: InspectFileRequest, request: Request) -> dict:
             _, crs = ENGINE.call("layers", {"kind": "parquet", "path": fwd_path}, stale=gone)
             return {"ok": True, "layers": [], "default_crs": crs}
         elif fmt == "wfs" or uri.upper().startswith("WFS:"):
-            layers, default_crs = list_wfs_layers(uri)
+            layers, default_crs = list_wfs_layers(uri, req.headers)
             return {"ok": True, "layers": layers, "default_crs": default_crs}
         elif fmt == "oapif":
             # fetch_oapif() always requests the default CRS84 response.
-            return {"ok": True, "layers": list_oapif_collections(uri), "default_crs": "EPSG:4326"}
+            return {"ok": True, "layers": list_oapif_collections(uri, req.headers), "default_crs": "EPSG:4326"}
         elif fmt == "arcgis_rest":
             # fetch_arcgis_rest() always forces outSR=4326.
-            return {"ok": True, "layers": list_arcgis_rest_layers(uri), "default_crs": "EPSG:4326"}
+            return {"ok": True, "layers": list_arcgis_rest_layers(uri, req.headers), "default_crs": "EPSG:4326"}
 
         if should_download(uri, fmt):
-            pending = _pending_response([Source(id="inspect", format=fmt, uri=uri)])
+            pending = _pending_response([Source(id="inspect", format=fmt, uri=uri, headers=req.headers)])
             if pending:
                 return {**pending, "layers": [], "default_crs": None}
-            target = fetch_remote_file(uri, fmt)  # ready: a cache hit, no download
+            target = fetch_remote_file(uri, fmt, headers=req.headers)  # ready: a cache hit, no download
         elif uri.startswith(("http://", "https://")):
             target = uri
         else:
