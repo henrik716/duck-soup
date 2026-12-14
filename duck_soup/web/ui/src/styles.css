@@ -2041,3 +2041,61 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 0.7; }
 
 /* Preview limit above the "may get slow" threshold */
 #previewLimit.limit-warn { border-color: var(--warn); color: var(--warn); }
+
+/* The palette (src/palette.ts): a search over steps, sources, columns, cards and actions,
+   opened by typing outside a field or Ctrl+K. Near the top, so the list grows downwards. */
+.palette-overlay { align-items: flex-start; padding-top: 12vh; }
+.palette-card { max-width: 620px; width: calc(100% - 32px); max-height: 70vh; overflow: hidden; }
+.palette-search {
+  display: flex; align-items: center; gap: 8px; padding: 0 14px;
+  border-bottom: 1px solid var(--line); color: var(--muted);
+}
+.palette-search input {
+  flex: 1; border: none; background: transparent; box-shadow: none; padding: 13px 0; font-size: 14px;
+}
+.palette-search input:focus { outline: none; box-shadow: none; }
+.palette-list { list-style: none; margin: 0; padding: 6px; overflow-y: auto; flex: 1; }
+.palette-list[hidden], .palette-empty[hidden] { display: none; }
+.palette-row {
+  display: flex; align-items: center; gap: 10px; padding: 7px 10px;
+  border-radius: var(--radius-sm); cursor: pointer;
+}
+.palette-row.is-selected { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent-soft-border); }
+.palette-icon {
+  display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+  width: 26px; height: 26px; border-radius: var(--radius-sm);
+  background: rgb(var(--accent-rgb) / 0.1); color: var(--accent);
+}
+.palette-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.palette-name { font-family: var(--display); font-size: 13px; font-weight: 600; color: var(--ink); }
+.palette-desc {
+  font-family: var(--display); font-size: 11px; color: var(--muted);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.palette-kind {
+  flex-shrink: 0; font-family: var(--mono); font-size: 10px; color: var(--muted);
+  border: 1px solid var(--line); border-radius: 999px; padding: 1px 7px;
+}
+.palette-empty { margin: 0; padding: 14px 18px; font-size: 12px; color: var(--muted); }
+.palette-foot {
+  display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding: 7px 14px; border-top: 1px solid var(--line);
+  font-family: var(--display); font-size: 11px; color: var(--muted);
+}
+.palette-foot kbd {
+  font-family: var(--mono); font-size: 10px; padding: 0 4px; margin-right: 2px;
+  border: 1px solid var(--line); border-radius: 3px;
+}
+.palette-typing { display: flex; align-items: center; gap: 6px; cursor: pointer; flex-basis: 100%; }
+.palette-typing input { margin: 0; width: auto; flex: none; }
+/* The header's way into the palette, with its shortcut: next to the name, where the first
+   row has room (the toolbar row is full at 1200 px). Looks like a search field. */
+.search-btn { margin-left: 8px; gap: 8px; border: 1px solid var(--line); color: var(--muted); }
+.search-btn kbd {
+  font-family: var(--mono); font-size: 10px; padding: 0 4px; margin-left: 2px;
+  border: 1px solid var(--line); border-radius: 3px; color: var(--muted);
+}
+@media (max-width: 560px) {
+  .palette-overlay { padding-top: 16px; }
+  .palette-keys { display: none; }
+}

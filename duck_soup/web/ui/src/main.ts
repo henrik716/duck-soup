@@ -27,6 +27,7 @@ import type { Config, CountsResponse, PreviewResponse, SourceProgress, WrittenLa
 import { formatPendingSources, pendingPercent, PENDING_RETRY_MS } from './schema'
 import { renderIcons } from './icons'
 import { describeProblemPath, parseProblems, type Problem } from './problem-path'
+import { wirePalette } from './palette'
 
 const LAST_CONFIG_KEY = 'ducksoup.lastConfig'
 
@@ -1041,6 +1042,7 @@ async function init(): Promise<void> {
   initHistory(sync)
   wireHistoryShortcuts()
   wireGlobalShortcuts()
+  wirePalette()
   wireLineageCollapse()
 
   // Order matters below: META must already be populated, and loadInitialConfig() has to

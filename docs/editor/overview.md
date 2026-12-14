@@ -162,10 +162,43 @@ See [Preview, validate & run](preview-and-run.md) for details.
 The editor remembers the sizes in your browser. On narrow screens the panels stack vertically
 and the dividers are hidden.
 
+## Type to add
+
+Click **search** next to the duck soup name, press <kbd>Ctrl</kbd>+<kbd>K</kbd> (also inside
+a field), or start typing anywhere outside a field, and a search opens over everything you can
+add or reach:
+
+![The type to add search, with "buf" typed](../assets/screenshots/palette-light.png#only-light){ .screenshot loading=lazy }
+![The type to add search, with "buf" typed](../assets/screenshots/palette-dark.png#only-dark){ .screenshot loading=lazy }
+
+| Kind | What it finds | Picking it |
+|---|---|---|
+| step | every step, by its name, a word from its description, or the QGIS tool it replaces, like the [step gallery](steps.md#adding-a-step) | adds the step and opens it in the panel |
+| source | one per source format (`gpkg`, `GeoPackage`, `wfs`, …), and a derived source | adds the source and puts the cursor in its path or URL |
+| column | a new output column, auto-map, and a column per mapping function (`uuid`, `area`, `lon`, …) | adds the mapping row, named after the function, with the name selected to type over |
+| output | a new output layer | adds the layer and opens it in the panel |
+| go to | the config's own sources, steps, output columns and layers | opens the card |
+| action | run, validate, save, new config, import YAML, export the script, a new pipeline, and the preview tabs | does it |
+
+<kbd>↑</kbd>/<kbd>↓</kbd> choose, <kbd>Enter</kbd> picks and <kbd>Esc</kbd> closes. The closest
+names come first. With nothing typed yet, your last few picks are at the top.
+
+A new step goes after the step you're on: the step node focused in the pipeline flow, or the
+step card you're in or have open in the panel, on that step's branch. With a source or the
+base node focused, it becomes the first step; otherwise it goes after the last step. Sources,
+columns and layers go into the pipeline you last worked in. The line at the bottom of the
+search says where.
+
+If typing opens the search when you don't want it to, clear **open by typing outside a field**
+at the bottom of the search. Then only **search** and <kbd>Ctrl</kbd>+<kbd>K</kbd> open it.
+The editor remembers the choice in your browser.
+
 ## Keyboard shortcuts
 
 | Keys | Action |
 |---|---|
+| any letter or digit, outside a field | [type to add](#type-to-add): open the search with that letter (can be turned off) |
+| <kbd>Ctrl</kbd>+<kbd>K</kbd> | open the [type to add](#type-to-add) search, also inside a field |
 | <kbd>Ctrl</kbd>+<kbd>S</kbd> | save |
 | <kbd>Ctrl</kbd>+<kbd>Enter</kbd> | run |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> | validate now |

@@ -235,6 +235,19 @@ def preview_progress(page, name):
     settled(page)
 
 
+def palette(page, name):
+    """The type to add search, opened by typing "buf" with a step node focused in the flow,
+    so its footer says where the step would go."""
+    page.locator(".lineage-step-node >> nth=1").focus()
+    page.keyboard.type("buf", delay=60)
+    page.wait_for_selector("#paletteModal.show .palette-row", timeout=10000)
+    page.mouse.move(5, 740)
+    page.wait_for_timeout(500)
+    page.locator("#paletteModal .palette-card").screenshot(path=str(OUT / name))
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(300)
+
+
 # --- the shots -----------------------------------------------------------------------------
 
 def capture(url: str, channel: str, only: set[str]) -> None:
@@ -263,6 +276,8 @@ def capture(url: str, channel: str, only: set[str]) -> None:
                 aside(page, f"map-preview-{theme}.png")
             if want("preview-progress"):
                 preview_progress(page, f"preview-progress-{theme}.png")
+            if want("palette"):
+                palette(page, f"palette-{theme}.png")
 
             tabs = [t for t in (("sources", "sources-tab", True), ("mapping", "mapping-tab", False),
                                 ("output", "output-layers", True)) if want(t[1])]

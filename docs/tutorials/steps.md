@@ -15,7 +15,9 @@ How to read the diagrams:
 </div>
 
 The tables are the actual output, with *NULL* for empty values. In the editor, every step here
-is a card in the **add step** gallery; see [Steps in the editor](../editor/steps.md).
+is a card in the **add step** gallery, and the [type to add](../editor/overview.md#type-to-add)
+search finds it by name: type `buffer` with no field focused and press <kbd>Enter</kbd>. See
+[Steps in the editor](../editor/steps.md).
 
 ## Joins: add columns from another source
 

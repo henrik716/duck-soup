@@ -7,6 +7,23 @@ loads or what it writes are listed under **Upgrading** at the top of each sectio
 To upgrade, see [Install](getting-started/install.md); `duck-soup --version` and the badge
 next to the editor's name show the version you're running.
 
+## 1.12 — 2026-12-14
+
+**Editor**
+
+- New **type to add** search. Press <kbd>Ctrl</kbd>+<kbd>K</kbd>, click **search** next to the
+  duck soup name, or start typing anywhere outside a field. It finds steps (by name, a word
+  from their description, or the QGIS tool they replace), a source for each format, an output
+  column for each mapping function, output layers, the cards already in the config, and the
+  editor's actions. A new step goes after the step you're on, and the bottom line of the
+  search says where. Typing to open it can be turned off there too. See
+  [Type to add](editor/overview.md#type-to-add). (1.12.0)
+
+**Docs**
+
+- The tutorial shows how to add a step to an example with the search:
+  [Try a step in the editor](tutorials/index.md#try-a-step-in-the-editor). (1.12.0)
+
 ## 1.11 — 2026-12-14
 
 **Editor**

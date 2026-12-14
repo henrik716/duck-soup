@@ -85,7 +85,9 @@ type.
 
 ## `func`: built-in values
 
-`func` covers values that are awkward or impossible to write as an expression.
+`func` covers values that are awkward or impossible to write as an expression. In the
+editor, the [type to add](../editor/overview.md#type-to-add) search has a column for each
+function: type `uuid` and press <kbd>Enter</kbd> to add a `uuid` column to the mapping.
 
 ### Coordinates and geometry
 

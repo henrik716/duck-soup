@@ -19,6 +19,7 @@ maps the FME ideas and transformers you already know to their duck soup equivale
 | Feature counts on the connections | **count rows** in the [pipeline flow](../editor/overview.md#row-counts), on a sample or all the data |
 | Passed / Failed (Unmatched, Outside…) output ports | [`rejects`](../reference/steps.md#rejects) on spatial, attribute and nearest-neighbour joins, `clip` and `filter`: the failed rows go to a layer of their own |
 | The canvas, and a transformer's parameters opened from it | The [pipeline flow](../editor/overview.md#ducks-in-a-row-the-pipeline-flow) ("ducks in a row"): click a node and its card opens in a panel beside it |
+| Quick Add: typing on the canvas to find a transformer | Typing anywhere outside a field, or <kbd>Ctrl</kbd>+<kbd>K</kbd>: the [type to add](../editor/overview.md#type-to-add) search finds steps (FME transformer names included), sources, output columns, the config's own cards and the editor's actions |
 | Coordinate system on each reader and writer | One [working CRS](../concepts.md#the-working-crs) for the processing, plus a CRS per source and per layer |
 
 Every row in a duck soup pipeline starts as one feature of the base source. Other sources are

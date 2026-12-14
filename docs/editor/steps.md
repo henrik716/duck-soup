@@ -9,7 +9,10 @@ covers how to work with steps in the editor. For what each step does, with diagr
 
 Click **add step** (at the top or bottom of the list) to open the step gallery. To insert a
 step somewhere in the middle, click the **+** on that connection in the
-[pipeline flow](overview.md#ducks-in-a-row-the-pipeline-flow) instead:
+[pipeline flow](overview.md#ducks-in-a-row-the-pipeline-flow) instead. Or skip the buttons
+and start typing the step's name with no field focused: the
+[type to add](overview.md#type-to-add) search opens, and the step goes after the one you're on.
+
 
 ![The step gallery](../assets/screenshots/step-gallery-light.png#only-light){ .screenshot .narrow loading=lazy }
 ![The step gallery](../assets/screenshots/step-gallery-dark.png#only-dark){ .screenshot .narrow loading=lazy }

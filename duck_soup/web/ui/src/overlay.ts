@@ -68,3 +68,8 @@ export function closeOverlay(el: HTMLElement): void {
   const [entry] = stack.splice(i, 1)
   entry.restoreTo?.focus?.()
 }
+
+/** Whether a modal or drawer is open (anything opened with openOverlay and not yet closed). */
+export function overlayOpen(): boolean {
+  return stack.length > 0
+}

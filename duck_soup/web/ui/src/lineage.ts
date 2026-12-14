@@ -784,13 +784,63 @@ const pipelineCard = (pIdx: number) =>
   document.querySelectorAll<HTMLElement>('.pipeline-card')[pIdx] as PipelineCardEl | undefined
 
 function insertStepAt(pIdx: number, index: number, branch?: string): void {
+  if (!pipelineCard(pIdx)?._insertStep) return
+  openStepGalleryModal(kind => addStepAt(pIdx, index, kind, branch))
+}
+
+/**
+ * Inserts a `kind` step before step `index` (0-based; the step count appends) of pipeline
+ * `pIdx`, on `branch`, and opens it in the flow editor. Shared by the diagram's "+" and the
+ * palette (palette.ts).
+ */
+export function addStepAt(pIdx: number, index: number, kind: Step['type'], branch?: string): void {
   const plCard = pipelineCard(pIdx)
   if (!plCard?._insertStep) return
-  openStepGalleryModal(kind => {
-    const card = plCard._insertStep!(kind, index, branch ? { branch } as Partial<Step> : {})
-    // Deferred: the gallery modal hands focus back to the "+" as it closes.
-    setTimeout(() => openInFlowEditor(card, 'steps', `step ${index + 1} · ${kind.replace(/_/g, ' ')}`), 0)
-  })
+  const card = plCard._insertStep(kind, index, branch ? { branch } as Partial<Step> : {})
+  // Deferred: the gallery modal or palette hands focus back to its opener as it closes.
+  setTimeout(() => openInFlowEditor(card, 'steps', `step ${index + 1} · ${kind.replace(/_/g, ' ')}`), 0)
+}
+
+/** Where a step added from the palette goes, and the words for it. */
+export interface StepTarget { pIdx: number; index: number; branch?: string; where: string }
+
+/**
+ * Where the palette adds a step: after the step whose node is focused in the diagram, or
+ * whose card holds the focus or is open in the flow editor (on that step's branch); first
+ * when a source or the base node is focused; otherwise at the end of pipeline `fallback`.
+ * `active` is the element that had focus when the palette opened.
+ */
+export function stepTarget(active: Element | null, fallback: number): StepTarget {
+  const plCards = [...document.querySelectorAll<HTMLElement>('.pipeline-card')]
+  const stepsOf = (p: number) => plCards[p]?.querySelectorAll('.pl-steps > .card').length ?? 0
+  const after = (pIdx: number, i: number): StepTarget => {
+    const st = lastCfg?.pipelines?.[pIdx]?.steps?.[i]
+    const branch = st?.branch && st.branch !== 'main' ? st.branch : undefined
+    const card = plCards[pIdx]?.querySelectorAll<HTMLElement>('.pl-steps > .card')[i]
+    const type = (st?.type ?? card?.dataset['type'] ?? '').replace(/_/g, ' ')
+    return { pIdx, index: i + 1, branch, where: `after step ${i + 1}${type ? ` · ${type}` : ''}${branch ? ` (branch '${branch}')` : ''}` }
+  }
+
+  const node = active?.closest<HTMLElement>('.lineage-node')
+  const row = node?.closest<HTMLElement>('.lineage-row')
+  if (node && row) {
+    const pIdx = Number(row.dataset['pipelineIndex'])
+    if (node.classList.contains('lineage-step-node')) return after(pIdx, Number(node.dataset['stepIndex']))
+    if (node.classList.contains('lineage-src-node') || node.classList.contains('lineage-base-node')) {
+      return { pIdx, index: 0, where: 'as the first step' }
+    }
+  }
+  const stepCard = active?.closest<HTMLElement>('.pl-steps > .card')
+  if (stepCard) {
+    const plCard = stepCard.closest<HTMLElement>('.pipeline-card')!
+    return after(plCards.indexOf(plCard), [...plCard.querySelectorAll('.pl-steps > .card')].indexOf(stepCard))
+  }
+  const open = flowEditorTarget()
+  if (open?.sec === 'steps') return after(open.pipelineIdx, open.index)
+
+  const pIdx = Math.min(Math.max(fallback, 0), Math.max(plCards.length - 1, 0))
+  const n = stepsOf(pIdx)
+  return { pIdx, index: n, where: n ? 'after the last step' : 'as the first step' }
 }
 
 function findSourceCard(plCard: HTMLElement, id: string): { card: HTMLElement; sec: string } | null {

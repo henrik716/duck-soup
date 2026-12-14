@@ -11,7 +11,7 @@ import type { CodeList, Config, MapItem } from '../types'
 import { renderIcons } from '../icons'
 
 // ---- map row ----
-const FUNC_DESCRIPTIONS: Record<string, string> = {
+export const FUNC_DESCRIPTIONS: Record<string, string> = {
   uuid: 'Generates a unique UUIDv4 per row',
   seq: 'Row number 1, 2, 3… in output order',
   now: 'Current date and time timestamp',

@@ -117,13 +117,13 @@ function buildPipelineCardMarkup(pdef: Partial<PipelineDef>, plId: string): stri
         <!-- Steps -->
         <div class="pl-panel" data-sec="steps" id="pl-panel-steps-${plId}" role="tabpanel" aria-labelledby="pl-tab-steps-${plId}">
           <div class="pl-panel-actions">
-            <button class="addbtn pl-add-step" style="width:auto;padding:3px 9px;margin:0;font-size:11px"><i data-lucide="plus" style="width:11px;height:11px"></i> add step</button>
+            <button class="addbtn pl-add-step" title="Add a step (or just start typing its name)" style="width:auto;padding:3px 9px;margin:0;font-size:11px"><i data-lucide="plus" style="width:11px;height:11px"></i> add step</button>
             ${helpLink('editor/steps/', '', 'steps')}
           </div>
           <div class="pl-steps"></div>
           <div class="section-empty-hint" data-empty="steps" hidden>
             <span class="hint-icon">🔗</span>
-            <p>No steps yet — add one below to enrich, filter or reshape the base features.</p>
+            <p>No steps yet — add one below to enrich, filter or reshape the base features, or just start typing a step's name.</p>
           </div>
           <button class="addbtn pl-add-step-bottom"><i data-lucide="plus" style="width:12px;height:12px"></i> add step</button>
         </div>
@@ -339,17 +339,28 @@ export function pipelineCard(pdef: Partial<PipelineDef> = {}, syncFn: () => void
     fullSync()
   })
 
-  card.querySelector('.pl-add-map')!.addEventListener('click', e => {
-    e.stopPropagation()
+  // A new mapping row at the bottom, focused on its column name. Shared by the add-column
+  // buttons and the palette, which passes a func.
+  const addMapping = (init: Partial<MapItem> = {}): HTMLElement => {
     mutate('add mapping column')
     activateSection('mapping')
-    const newRow = mapRow({}, scopedSync, plId)
+    const newRow = mapRow(init, scopedSync, plId)
     mappingEl.appendChild(newRow)
     refreshIcons()
     scopedSync()
     // Same reason as add-step: the row appends to the bottom, so without this, clicking add
     // from the collapsed-section header looks like it did nothing.
-    setTimeout(() => newRow.querySelector<HTMLInputElement>('[data-to]')?.focus(), 50)
+    setTimeout(() => {
+      const to = newRow.querySelector<HTMLInputElement>('[data-to]')
+      to?.focus()
+      to?.select()
+    }, 50)
+    return newRow
+  }
+  ;(card as any)._addMapping = addMapping
+  card.querySelector('.pl-add-map')!.addEventListener('click', e => {
+    e.stopPropagation()
+    addMapping()
   })
   card.querySelector('.pl-auto-map')!.addEventListener('click', e => {
     e.stopPropagation()

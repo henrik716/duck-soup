@@ -122,6 +122,16 @@ eye buttons on the steps.
     through duck soup itself ([`scripts/build_tutorial.py`](https://github.com/henrik716/duck-soup/blob/main/scripts/build_tutorial.py)),
     so they show exactly what the engine produces.
 
+## Try a step in the editor
+
+To add a step to an example yourself, load **pondsworth**, click a step in the
+**ducks in a row** pipeline flow, and type the name of the step you want, such as `buffer`.
+The [type to add](../editor/overview.md#type-to-add) search opens with what you typed. Its
+bottom line says where the step will go: after the step you clicked. <kbd>Enter</kbd> adds the
+step and opens it in the panel, ready to fill in.
+The search also adds sources (type `geojson`) and output columns (type `uuid`), and opens the
+cards already in the config (type `districts`).
+
 ## Where to go next
 
 - [Steps by example](steps.md): every step type, with a diagram and its output.
