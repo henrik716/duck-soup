@@ -53,8 +53,9 @@ def _url_lock(uri: str) -> threading.Lock:
 _SUPERSEDED_GRACE = 3600.0  # seconds
 
 # Set by fresh_downloads() for the duration of a run: when it started (a download finished
-# before then is fetched again), and the downloads made during it, {uri: path}.
-_FRESH_AFTER: ContextVar[float | None] = ContextVar("duck_soup_fresh_after", default=None)
+# before then is fetched again; in ns, see fetch_remote_file), and the downloads made during
+# it, {uri: path}.
+_FRESH_AFTER: ContextVar[int | None] = ContextVar("duck_soup_fresh_after", default=None)
 _RUN_DOWNLOADS: ContextVar[dict[str, str] | None] = ContextVar("duck_soup_run_downloads", default=None)
 
 
@@ -73,7 +74,7 @@ def fresh_downloads(reuse: dict[str, str] | None = None, max_age: float | None =
     worker (worker.py). Kept by path rather than compared by time, since Windows' clock
     ticks too coarsely to order a download against the start of a run."""
     done = dict(reuse or {})
-    tokens = (_FRESH_AFTER.set(time.time() - max(max_age or 0.0, 0.0)), _RUN_DOWNLOADS.set(done))
+    tokens = (_FRESH_AFTER.set(time.time_ns() - int(max(max_age or 0.0, 0.0) * 1e9)), _RUN_DOWNLOADS.set(done))
     try:
         yield done
     finally:
@@ -166,13 +167,39 @@ def download_remote_sources(sources: list[Source], log: Callable[[str], None] | 
             f.result()
 
 
-def remote_file_name(uri: str, fmt: str) -> str:
+def remote_file_name(uri: str, fmt: str, disposition: str | None = None) -> str:
     """The local file name fetch_remote_file gives a download of `uri`: the URL's own name
-    (query string dropped), plus the format's extension when it has none."""
+    (query string dropped). When that has no extension (`.../fileproxy/<uuid>`), the file
+    name the server sent in its Content-Disposition header (`disposition`), if any, else the
+    URL's name plus the format's extension."""
     from urllib.parse import unquote, urlparse
 
-    name = re.sub(r'[<>:"/\\|?*]', "_", unquote(Path(urlparse(uri).path).name)) or fmt
-    return name if Path(name).suffix else f"{name}.{fmt}"
+    name = _safe_name(unquote(Path(urlparse(uri).path).name)) or fmt
+    if Path(name).suffix:
+        return name
+    sent = _disposition_name(disposition)
+    if sent and Path(sent).suffix:
+        return sent
+    return f"{name}.{fmt}"
+
+
+def _safe_name(name: str) -> str:
+    return re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name).strip(" .")
+
+
+def _disposition_name(disposition: str | None) -> str | None:
+    """The file name in a Content-Disposition header (`filename*=` or `filename=`), without
+    any folders, or None."""
+    if not disposition:
+        return None
+    from email.message import Message
+
+    msg = Message()
+    msg["content-disposition"] = disposition
+    name = msg.get_filename()
+    if not name:
+        return None
+    return _safe_name(re.split(r"[/\\]", name)[-1]) or None
 
 
 def _url_dir(uri: str) -> Path:
@@ -181,15 +208,20 @@ def _url_dir(uri: str) -> Path:
 
 def latest_download(uri: str, fmt: str) -> Path | None:
     """The newest complete download of `uri` on disk (by any process), or None. Downloads sit
-    at <url hash>/<download time, ns>/<name>; one still in progress has no <name> yet."""
-    name = remote_file_name(uri, fmt)
+    at <url hash>/<download time, ns>/<name>; one still in progress has only a `.part` file.
+    The name isn't known before the server answers (see remote_file_name), so it's whatever
+    the folder holds."""
     try:
         folders = [f for f in _url_dir(uri).iterdir() if f.is_dir() and f.name.isdigit()]
     except OSError:
         return None
     for folder in sorted(folders, key=lambda f: int(f.name), reverse=True):
-        if (folder / name).is_file():
-            return folder / name
+        try:
+            done = [f for f in folder.iterdir() if f.is_file() and f.suffix != ".part"]
+        except OSError:
+            continue
+        if done:
+            return done[0]
     return None
 
 
@@ -219,8 +251,9 @@ def fetch_remote_file(
     """Download a remote file source to a local cache file (see settings.REMOTE_CACHE_DIR) and return
     its path, or the newest earlier download of it unless `fresh` or inside fresh_downloads().
     The file keeps the URL's own name, since GDAL derives a csv/geojson layer name from it
-    and picks drivers from compound suffixes like `.gdb.zip`; a name without an extension
-    gets the format's (`fmt`).
+    and picks drivers from compound suffixes like `.gdb.zip`; a URL without an extension
+    gets the name the server sends (Content-Disposition), else the format's extension
+    (`fmt`), see remote_file_name.
 
     A read that arrives while the same URL is already downloading (in this process) waits
     for it and uses it. That includes a run: a download that finished after the run started
@@ -242,14 +275,15 @@ def fetch_remote_file(
             return run[uri]
         latest = latest_download(uri, fmt)
         fresh_after = _FRESH_AFTER.get()
-        if latest and not fresh and (fresh_after is None or download_time(latest) > fresh_after):
+        # Whole ns, not float seconds: on Windows a download and the start of a run can fall
+        # on the same clock tick, and float rounding then made the download count as newer.
+        if latest and not fresh and (fresh_after is None or latest.stat().st_mtime_ns > fresh_after):
             if run is not None:
                 run[uri] = str(latest)
                 if log:
                     log(f"Using the download of {uri} from {_age(download_time(latest))} ago")
             return str(latest)
 
-        name = remote_file_name(uri, fmt)
         url_dir = _url_dir(uri)
         # The download time names the folder (latest_download picks the highest). Windows'
         # clock ticks every few ms, so step past a name another download already took.
@@ -262,8 +296,7 @@ def fetch_remote_file(
                 break
             except FileExistsError:
                 stamp += 1
-        out = folder / name
-        tmp = out.with_name(out.name + ".part")
+        tmp = folder / "download.part"
         if log:
             log(f"Downloading {uri}")
         start = time.monotonic()
@@ -274,7 +307,9 @@ def fetch_remote_file(
             # body, so a slow-to-start export that then streams steadily still gets through.
             with requests.get(uri, stream=True, headers=request_headers(headers), timeout=(30, 300)) as resp:
                 resp.raise_for_status()
-                length = getattr(resp, "headers", {}).get("Content-Length")
+                resp_headers = getattr(resp, "headers", None) or {}
+                out = folder / remote_file_name(uri, fmt, resp_headers.get("Content-Disposition"))
+                length = resp_headers.get("Content-Length")
                 # A per-request export (chunked, or a bogus `Content-Length: 0`) has no size.
                 total = int(length) if length and length.isdigit() and int(length) > 0 else None
                 done = 0

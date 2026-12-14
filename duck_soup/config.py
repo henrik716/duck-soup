@@ -49,6 +49,9 @@ HTTP_SERVICE_FORMATS = ("wfs", "arcgis_rest", "oapif")
 # Formats that take `header_row`.
 HEADER_ROW_FORMATS = ("xlsx", "csv")
 
+# Vector file formats that can be read from a .zip, and take `member` (see sources/archive.py).
+ARCHIVE_FORMATS = ("gpkg", "geojson", "gml", "fgdb", "shp", "flatgeobuf")
+
 JOIN_PREDICATES = ["intersects", "contains", "within"]
 
 # Mapping value functions computed by the engine.
@@ -117,6 +120,12 @@ class Source(BaseModel):
     y_field: Optional[str] = Field(None, description="Column holding Y / latitude (xlsx/csv/json only, builds point geometry)")
     geom_field: Optional[str] = Field(
         None, description="Column holding WKT/WKB/GeoJSON geometry (xlsx/csv/json only)"
+    )
+    # A vector file in a .zip
+    member: Optional[str] = Field(
+        None,
+        description="The dataset to read inside a .zip, as a path in the archive (e.g. "
+        "data/roads.gdb); only needed when it holds several",
     )
     # Sources read over HTTP
     headers: dict[str, str] = Field(
@@ -193,6 +202,15 @@ class Source(BaseModel):
         if self.records is not None and not all(self.records.split(".")):
             raise ValueError(
                 f"source '{self.id}': 'records' must be a dot path like data.items, got '{self.records}'"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _check_member_format(self):
+        if self.member is not None and self.format not in ARCHIVE_FORMATS:
+            raise ValueError(
+                f"source '{self.id}': 'member' only applies to a {'/'.join(ARCHIVE_FORMATS)} "
+                "source read from a .zip"
             )
         return self
 

@@ -55,6 +55,15 @@ def list_gdal_layers(
                     auth_code = crs_info.get("auth_code")
                     if auth_name and auth_code and not default_crs:
                         default_crs = _normalize_crs(f"{auth_name}:{auth_code}")
+    if not layers and Path(target).is_dir():
+        # ST_Read_Meta finds nothing in a local .gdb folder (DuckDB spatial, through 1.5.x),
+        # though ST_Read reads its layers fine: ask pyogrio's GDAL instead.
+        import pyogrio
+
+        layers = [str(name) for name, _gtype in pyogrio.list_layers(target)]
+        if layers:
+            crs = pyogrio.read_info(target, layer=layers[0]).get("crs")
+            default_crs = _normalize_crs(crs) if crs else None
     return layers, default_crs
 
 

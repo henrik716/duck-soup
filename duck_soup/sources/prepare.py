@@ -6,6 +6,7 @@ import threading
 import time
 
 from ..config import Source
+from .archive import extract_archive, extracted_dir, is_zipped_source
 from .formats import DOWNLOADED, GDAL_TABULAR
 from .large_files import _local_file_size
 from .remote import (
@@ -77,7 +78,8 @@ def _prepare_signature(src: Source) -> tuple:
 
 
 def _needs_preparing(src: Source) -> bool:
-    """Whether reading `src` right now would mean a download or a Parquet conversion."""
+    """Whether reading `src` right now would mean a download, extracting a zip or a Parquet
+    conversion."""
     if src.format not in DOWNLOADED:
         return False
     local = src.uri
@@ -86,6 +88,8 @@ def _needs_preparing(src: Source) -> bool:
         if latest is None:
             return True
         local = str(latest)
+    if is_zipped_source(local, src.format) and extracted_dir(local) is None:
+        return True
     if src.format in GDAL_TABULAR:
         target = _tabular_cache_path(local, src.layer, _tabular_open_extra(src))
         if target is not None and not target[0].exists():
@@ -101,6 +105,8 @@ def _prepare_job(src: Source, refresh: bool) -> None:
         local = src.uri
         if should_download(src.uri, src.format):
             local = fetch_remote_file(src.uri, src.format, progress_key=key, fresh=refresh, headers=src.headers)
+        if is_zipped_source(local, src.format):
+            extract_archive(local, progress_key=key)
         if src.format in GDAL_TABULAR:
             extra = _tabular_open_extra(src)
             target = _tabular_cache_path(local, src.layer, extra)

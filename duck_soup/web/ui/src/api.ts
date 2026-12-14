@@ -250,8 +250,8 @@ export async function refreshSource(source: Source): Promise<InspectResponse> {
   return r.json()
 }
 
-export async function inspectFile(uri: string, format: string, headers?: Record<string, string>): Promise<InspectFileResponse> {
-  const body = JSON.stringify({ uri, format, ...(headers && Object.keys(headers).length ? { headers } : {}) })
+export async function inspectFile(uri: string, format: string, headers?: Record<string, string>, member?: string): Promise<InspectFileResponse> {
+  const body = JSON.stringify({ uri, format, ...(headers && Object.keys(headers).length ? { headers } : {}), ...(member ? { member } : {}) })
   return sharedFileInspects.get(body, async () => {
     const r = await fetch('/api/inspect_file', { method: 'POST', headers: JSON_HEADERS, body, signal: inspects.signal })
     return r.json()

@@ -129,6 +129,11 @@ function buildSourceCardMarkup(s: Partial<Source>): string {
           <button type="button" class="mini ghost data-browse-btn" title="Browse files" style="padding:10px;flex-shrink:0"><i data-lucide="folder"></i></button>
         </div>
       </label>
+      <div class="row" data-member-row style="display:none; margin-top:8px;">
+        <label class="field grow" title="A path inside the .zip, e.g. data/roads.gdb. Only needed when the zip holds several datasets of this format.">file in the zip
+          <input data-k="member" placeholder="only when the zip holds several, e.g. data/roads.gdb">
+        </label>
+      </div>
       <details data-headers-box style="margin-top:8px" hidden>
         <summary class="head" style="${HEAD_STYLE};cursor:pointer;display:list-item" title="Sent with every request to this source, e.g. an API key. A User-Agent here replaces duck soup's own.">request headers</summary>
         <div data-headers-list></div>
@@ -269,7 +274,7 @@ export function sourceCard(
   const { doInspect, doInspectFile, refresh } = createInspectors(c, syncFn, geomModeSel, toggleTabularGeomSub, guessGeometry)
   ;(c as any)._refresh = refresh
 
-  c.querySelectorAll('[data-k="uri"],[data-k="format"],[data-k="layer"],[data-k="crs"],[data-k="header_row"],[data-k="records"],[data-k="x_field"],[data-k="y_field"],[data-k="geom_field"]').forEach(i => {
+  c.querySelectorAll('[data-k="uri"],[data-k="format"],[data-k="member"],[data-k="layer"],[data-k="crs"],[data-k="header_row"],[data-k="records"],[data-k="x_field"],[data-k="y_field"],[data-k="geom_field"]').forEach(i => {
     i.addEventListener('input', doInspect)
     i.addEventListener('change', doInspect)
   })
@@ -280,7 +285,7 @@ export function sourceCard(
   uriInp.addEventListener('change', autoDetectFormat)
   uriInp.addEventListener('change', autoDetectOapifCollection)
   uriInp.addEventListener('change', autoDetectArcgisLayer)
-  c.querySelectorAll('[data-k="uri"],[data-k="format"]').forEach(i => {
+  c.querySelectorAll('[data-k="uri"],[data-k="format"],[data-k="member"]').forEach(i => {
     i.addEventListener('input', doInspectFile)
     i.addEventListener('change', doInspectFile)
   })
@@ -322,7 +327,10 @@ function createAutoDetectors(c: HTMLElement, fmt: HTMLInputElement, toggles: For
     const uri = val(c, 'uri')
     if (!uri) return
     const bare = uri.split('?')[0].split('#')[0]
-    const ext = bare.split('.').pop()?.toLowerCase() ?? ''
+    const parts = bare.toLowerCase().split('.')
+    // A zip named after what it holds (roads.shp.zip, data.gdb.zip): that format.
+    const last = parts.length - 1
+    const ext = (parts[last] === 'zip' && last > 1 ? parts[last - 1] : parts[last]) ?? ''
     let detected = EXT_FORMAT[ext]
     if (!detected) {
       const lower = uri.toLowerCase()
@@ -393,6 +401,16 @@ function createAutoDetectors(c: HTMLElement, fmt: HTMLInputElement, toggles: For
   return { autoDetectFormat, autoDetectOapifCollection, autoDetectArcgisLayer }
 }
 
+/** "file in the zip" (`member`): for a vector format, shown once the uri names a .zip, the
+ *  field has a value, or (`force`) the zip turned out to hold several datasets. */
+function toggleMemberRow(c: HTMLElement, force = false): void {
+  const row = c.querySelector<HTMLElement>('[data-member-row]')!
+  const fmt = val(c, 'format')
+  const zipped = /\.zip$/i.test(val(c, 'uri').split('?')[0]) || !!val(c, 'member')
+  const show = META.archive_formats.includes(fmt) && (force || zipped || row.style.display !== 'none')
+  row.style.display = show ? 'flex' : 'none'
+}
+
 /** The two debounced backend probes: schema (/api/inspect) and layer list (/api/inspect_file). */
 function createInspectors(
   c: HTMLElement,
@@ -445,6 +463,7 @@ function createInspectors(
       const yField = val(c, 'y_field')
       const geomField = val(c, 'geom_field')
       const headers = readSourceHeaders(c)
+      const member = META.archive_formats.includes(format) ? val(c, 'member') : ''
       updateReaderNote(c, null)
       if (!id || !uri) { updateSourceBadge(c, null); updateCrsWarning(c, null); return }
       if (format === 'wfs' && !layer) {
@@ -476,6 +495,7 @@ function createInspectors(
         ...(xField ? { x_field: xField } : {}),
         ...(yField ? { y_field: yField } : {}),
         ...(geomField ? { geom_field: geomField } : {}),
+        ...(member ? { member } : {}),
         ...(headers ? { headers } : {}),
       } as Source
       lastSource = srcObj
@@ -580,7 +600,8 @@ function createInspectors(
         } catch { /* keep as-is */ }
       }
       try {
-        const d = await inspectFile(inspectUri, format, readSourceHeaders(c))
+        const member = META.archive_formats.includes(format) ? val(c, 'member') : ''
+        const d = await inspectFile(inspectUri, format, readSourceHeaders(c), member)
         if (!c.isConnected) return  // another config was loaded
         if (d.pending && d.progress) {
           // A remote file still downloading in the background: show it, and ask again.
@@ -610,6 +631,8 @@ function createInspectors(
         } else {
           // Previously console.error only — the user saw nothing at all.
           updateSourceBadge(c, { ok: false, error: d.error || 'could not read this file' })
+          // "…several datasets (…): set member to one of them": show the field to set it in.
+          if (d.error?.includes('set member')) toggleMemberRow(c, true)
         }
       } catch (e) {
         if (!c.isConnected) return  // aborted: another config was loaded (abortInspects)
@@ -749,6 +772,8 @@ function wireFormatToggles(
   fmt.addEventListener('input', togglePostgres)
   fmt.addEventListener('change', togglePostgres)
   // json: the hint plus the records-path row.
+  fmt.addEventListener('change', () => toggleMemberRow(c))
+  c.querySelector('[data-k="uri"]')!.addEventListener('change', () => toggleMemberRow(c))
   const toggleJson = () => {
     const show = fmt.value === 'json'
     c.querySelector<HTMLElement>('[data-json]')!.style.display = show ? 'block' : 'none'
@@ -760,6 +785,7 @@ function wireFormatToggles(
   toggleOapif()
   togglePostgres()
   toggleJson()
+  toggleMemberRow(c)
   updateUriPlaceholder()
 
   // Header-row override: xlsx/csv only (GDAL's HEADERS open option exists for both drivers).

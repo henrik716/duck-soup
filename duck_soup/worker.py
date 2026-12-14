@@ -326,7 +326,7 @@ def _serve(conn, interrupt_event, interrupt_target) -> None:
 # copies are, and which files get a Parquet copy.
 _SHARED_SETTINGS = (
     "REMOTE_CACHE_DIR", "TABULAR_CACHE_DIR", "LINEARIZE_CACHE_DIR", "TABULAR_CACHE_MIN_BYTES",
-    "HTTP_CACHE_DIR",
+    "HTTP_CACHE_DIR", "ARCHIVE_CACHE_DIR",
 )
 
 

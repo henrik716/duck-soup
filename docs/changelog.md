@@ -7,6 +7,24 @@ loads or what it writes are listed under **Upgrading** at the top of each sectio
 To upgrade, see [Install](getting-started/install.md); `duck-soup --version` and the badge
 next to the editor's name show the version you're running.
 
+## 1.10 — 2026-12-14
+
+**Sources**
+
+- A `gpkg`, `geojson`, `shp`, `flatgeobuf`, `gml` or `fgdb` source can point at a `.zip`,
+  local or remote. The dataset of that format inside it is found by itself, and the zip is
+  extracted once and shared by every source that reads it. A zip of several shapefiles has a
+  layer per shapefile; for several datasets of another format, the new `member` key (**file
+  in the zip** on the source card) names the one to read. See
+  [Zipped files](reference/sources.md#zipped-files). (1.10.0)
+- A plain `.zip` of a shapefile now reads. Only one named `.shp.zip` did before, although
+  the docs said both worked. (1.10.0)
+- A remote file from a URL without a file name (such as NGU's `…/fileproxy/<id>`
+  downloads) is saved under the name the server sends, rather than as `<id>.<format>`.
+  (1.10.0)
+- The editor lists the layers of a File Geodatabase folder (`.gdb`). The list stayed empty,
+  though reading a layer by name worked. (1.10.0)
+
 ## 1.9 — 2026-12-14
 
 **Sources**

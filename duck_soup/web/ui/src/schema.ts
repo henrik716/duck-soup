@@ -17,6 +17,9 @@ export function formatSourceProgress(p: SourceProgress): string {
   if (p.stage === 'convert') {
     return `converting to Parquet for fast previews… ${Math.round(p.elapsed)} s`
   }
+  if (p.stage === 'extract') {
+    return p.total ? `unzipping… ${Math.round((100 * (p.bytes ?? 0)) / p.total)}%` : 'unzipping…'
+  }
   const bytes = p.bytes ?? 0
   if (p.total) return `downloading… ${mb(bytes)} / ${mb(p.total)} (${Math.round((100 * bytes) / p.total)}%)`
   // No Content-Length (a per-request export): size so far and speed, no percentage.
@@ -28,6 +31,7 @@ export function formatSourceProgress(p: SourceProgress): string {
 function shortSourceProgress(p: SourceProgress): string {
   if (p.stage === 'queued') return 'queued'
   if (p.stage === 'convert') return 'converting'
+  if (p.stage === 'extract') return 'unzipping'
   if (p.stage === 'http') return `${p.done ?? 0}/${p.total ?? '?'} requests`
   if (p.total) return `${Math.round((100 * (p.bytes ?? 0)) / p.total)}%`
   return mb(p.bytes ?? 0)
@@ -49,7 +53,7 @@ export function formatPendingSources(list: SourceProgress[]): string {
 export function pendingPercent(list: SourceProgress[]): number | null {
   if (list.length !== 1) return null
   const p = list[0]
-  if (p.stage === 'download' && p.total) return Math.round((100 * (p.bytes ?? 0)) / p.total)
+  if ((p.stage === 'download' || p.stage === 'extract') && p.total) return Math.round((100 * (p.bytes ?? 0)) / p.total)
   if (p.stage === 'http' && p.total) return Math.round((100 * (p.done ?? 0)) / p.total)
   return null
 }

@@ -46,6 +46,7 @@ Derived sources take their geometry from their source, so flatten that source.
 | `geom_field` | `csv`, `xlsx`, `json` | — | Build geometry from a WKT, hex-WKB or GeoJSON column. |
 | `where` | `arcgis_rest` | `1=1` | Filter evaluated by the ArcGIS server. See [ArcGIS REST](#arcgis-rest). |
 | `page_size` | `arcgis_rest`, `oapif` | `2000` | Features per request while paging. |
+| `member` | `gpkg`, `geojson`, `shp`, `flatgeobuf`, `gml`, `fgdb` | — | The dataset to read inside a `.zip`, as a path in the archive. Only needed when it holds several. See [Zipped files](#zipped-files). |
 | `headers` | `wfs`, `oapif`, `arcgis_rest`, remote files | — | Request headers, e.g. an API key. See [Request headers](#request-headers). |
 
 Other formats ignore these keys.
@@ -170,6 +171,35 @@ Read with DuckDB's native `read_json()`, not GDAL. Tabular by default, like CSV 
 - **One request, no paging.** If an API splits its results over several pages, only the page
   the `uri` points at is read.
 
+### Zipped files
+
+A `gpkg`, `geojson`, `shp`, `flatgeobuf`, `gml` or `fgdb` source can point at a `.zip`, local
+or [remote](#remote-files). The dataset inside it is found by its format:
+
+```yaml
+- id: deposits
+  format: fgdb
+  uri: data/Mineralressurser_FGDB.zip   # holds Mineralressurser.gdb and a readme
+  layer: MalmForekomst
+  crs: EPSG:25833
+```
+
+- **One dataset of the format** in the zip (one `.gdb` for `fgdb`, one `.shp` for `shp`, and
+  so on) is read without anything else to set. Other files, such as a readme or a PDF, are
+  ignored.
+- **Several shapefiles**: each is a layer named after its file. Set `layer` to one, or pick
+  it from the layer list in the editor.
+- **Several datasets of another format**: set `member` to the one to read, as a path inside
+  the zip (`member: data/roads.gdb`). The error names the candidates.
+- The zip is recognised by its contents, not its name, so a download from a URL without a
+  file name works too.
+- A zip is **extracted once** to the system temp folder, and every source reading it shares
+  that copy. It's extracted again when the zip changes (a new download, or a new file
+  at the same path). An extraction that's no longer used is removed an hour later.
+- When the disk hasn't room for what the zip unpacks to, the read fails with the sizes.
+  Paths in the zip can't reach outside the extraction folder.
+- `csv`, `xlsx`, `json` and `parquet` sources don't read from a zip: unzip the file first.
+
 ### Remote files
 
 A file-based source (`gpkg`, `geojson`, `shp`, `flatgeobuf`, `gml`, `fgdb`, `csv`, `xlsx`,
@@ -198,8 +228,10 @@ A file-based source (`gpkg`, `geojson`, `shp`, `flatgeobuf`, `gml`, `fgdb`, `csv
   that is read as it is.
 - **Layer names** come from the file name in the URL, as they would for a local file
   (`…/segmentert.csv?fylke=56` → layer `segmentert`).
+- **A URL without a file name** (`…/fileproxy/<id>`) is saved under the name the server
+  sends with the download (its `Content-Disposition` header), if any.
 - **A plain `.shp` URL** is the one exception: it's read directly, so GDAL can also fetch the
-  `.shx`/`.dbf` next to it. A zipped shapefile (`.shp.zip`/`.zip`) is downloaded.
+  `.shx`/`.dbf` next to it. A [zipped shapefile](#zipped-files) is downloaded.
 - **In the editor**, the download (and, for a large CSV or Excel file, the conversion to
   Parquet) runs in the background. The source card and the status at the top show what's
   happening, e.g. *downloading… 23.4 MB · 4.1 MB/s*, then *converting to Parquet for fast

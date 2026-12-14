@@ -16,8 +16,9 @@ ST_Read, which segfaults on such files there — see `_read_via_pyogrio`.
 
 The package splits that by concern: `remote` (downloads), `services` (WFS, ArcGIS REST,
 OAPIF), `gdal` (ST_Read), `parquet`, `postgres`, `tabular` (xlsx/csv/json),
-`large_files` (pyogrio), `crs`, `prepare` (the editor's background preparation) and
-`settings` (cache folders and size thresholds). `read_expr` here picks between them.
+`large_files` (pyogrio), `archive` (vector files in a .zip), `crs`, `prepare` (the
+editor's background preparation) and `settings` (cache folders and size thresholds).
+`read_expr` here picks between them.
 """
 from __future__ import annotations
 
@@ -29,6 +30,7 @@ import duckdb
 from ..config import Source
 from ..sql_util import quote_ident as _sql_ident, quote_literal as _sql_str
 from . import settings
+from .archive import archive_layers, extract_archive, is_zipped_source, resolve_archive
 from .crs import GEOGRAPHIC_CRS, crs_extent_warning, probe_crs
 from .formats import (
     GDAL_FILE,
@@ -78,6 +80,7 @@ from .tabular import (
 )
 
 __all__ = [
+    "archive_layers", "extract_archive", "is_zipped_source", "resolve_archive",
     "GEOGRAPHIC_CRS", "attach_postgres", "cached_read_note", "crs_extent_warning", "probe_crs",
     "download_info", "download_remote_sources", "download_time", "fetch_arcgis_rest",
     "fetch_oapif", "fetch_remote_file", "fetch_wfs", "fresh_downloads", "is_remote_uri",
@@ -178,6 +181,9 @@ def read_expr(
         uri, layer = src.uri, src.layer
         if con is not None and should_download(uri, fmt):
             uri = fetch_remote_file(uri, fmt, log, progress_key=src.uri, headers=src.headers)
+        if con is not None:
+            # A .zip of a vector file: the dataset inside it, extracted (see archive.py).
+            uri = resolve_archive(uri, fmt, src.member, layer, log, progress_key=src.uri)
         if fmt in MAY_HAVE_CURVES:
             uri, layer = _maybe_linearize(uri, layer, workdir, src.id, con, log)
         if con is not None and fmt in GDAL_VECTOR and needs_pyogrio_reader(uri):

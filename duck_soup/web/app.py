@@ -26,6 +26,7 @@ from pydantic import BaseModel, Field
 
 from ..config import (
     AGGREGATE_HOWS,
+    ARCHIVE_FORMATS,
     HEADER_ROW_FORMATS,
     JOIN_PREDICATES,
     MAP_FUNCS,
@@ -41,18 +42,23 @@ from ..config import (
 from .. import history, http_lookup, version
 from ..engine import plan_config_pipeline
 from ..sources import (
+    archive_layers,
     cached_read_note,
     download_info,
     download_remote_sources,
+    extract_archive,
     fresh_downloads,
     fetch_remote_file,
+    is_zipped_source,
     large_file_reader_note,
+    latest_download,
     prepare_source,
     remote_file_name,
     should_download,
     list_arcgis_rest_layers,
     list_oapif_collections,
     list_wfs_layers,
+    resolve_archive,
 )
 from ..steps import AGGREGATE_SQL
 from ..worker import ENGINE, RUNNER, EngineCancelled, EngineCrashed, EngineSuperseded
@@ -95,6 +101,7 @@ def meta() -> dict:
         "step_types": STEP_TYPES,
         "tabular_geom_formats": list(TABULAR_GEOM_FORMATS),
         "header_row_formats": list(HEADER_ROW_FORMATS),
+        "archive_formats": list(ARCHIVE_FORMATS),
     }
 
 
@@ -818,6 +825,7 @@ class InspectFileRequest(BaseModel):
     uri: str
     format: str
     headers: dict[str, str] = {}
+    member: str | None = None
 
 
 @app.post("/api/inspect_file")
@@ -845,7 +853,9 @@ def inspect_file(req: InspectFileRequest, request: Request) -> dict:
             # A csv has exactly one layer, named after the file; skip ST_Read_Meta, which
             # makes GDAL scan the whole file (seconds for a large one).
             # A remote one is named after its download (see sources.remote_file_name).
-            local = remote_file_name(uri, fmt) if should_download(uri, fmt) else fwd_path
+            local = fwd_path
+            if should_download(uri, fmt):
+                local = str(latest_download(uri, fmt) or remote_file_name(uri, fmt))
             return {"ok": True, "layers": [Path(local).stem], "default_crs": None}
         if fmt == "json":
             # Read with DuckDB's read_json (see sources.tabular), not GDAL: no layers, no CRS.
@@ -875,6 +885,17 @@ def inspect_file(req: InspectFileRequest, request: Request) -> dict:
             target = uri
         else:
             target = fwd_path
+        if is_zipped_source(target, fmt):
+            # Extracted in the background like a download (sources.prepare_source).
+            pending = _pending_response([Source(id="inspect", format=fmt, uri=target, member=req.member)])
+            if pending:
+                return {**pending, "layers": [], "default_crs": None}
+            names = archive_layers(extract_archive(target), fmt, req.member)
+            if names:  # several shapefiles: each is a layer
+                first = resolve_archive(target, fmt, req.member, names[0])
+                _, default_crs = ENGINE.call("layers", {"kind": "gdal", "path": first}, stale=gone)
+                return {"ok": True, "layers": names, "default_crs": default_crs}
+            target = resolve_archive(target, fmt, req.member)
         layers, default_crs = ENGINE.call("layers", {"kind": "gdal", "path": target}, stale=gone)
         return {"ok": True, "layers": layers, "default_crs": default_crs}
     except EngineSuperseded:

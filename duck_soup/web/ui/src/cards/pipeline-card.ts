@@ -6,6 +6,7 @@ import {
   refreshBaseOptionsScoped, updateDatalistsScoped,
   collectAvailableColumnsScoped, collectAllSourceIdsScoped, resolveSchemaScoped,
 } from '../schema'
+import { META } from '../state'
 import { showToast } from '../toast'
 import { attachCrsFormatCheck } from '../validation'
 import { openStepGalleryModal } from '../step-gallery'
@@ -639,6 +640,7 @@ export function collectPipelineDef(card: HTMLElement): PipelineDef {
     if (val(c, 'x_field')) s.x_field = val(c, 'x_field')
     if (val(c, 'y_field')) s.y_field = val(c, 'y_field')
     if (val(c, 'geom_field')) s.geom_field = val(c, 'geom_field')
+    if (META.archive_formats.includes(s.format!) && val(c, 'member')) s.member = val(c, 'member')
     const mv = c.querySelector<HTMLInputElement>('[data-k="make_valid"]')
     if (mv && !mv.checked) s.make_valid = false
     const f2d = c.querySelector<HTMLInputElement>('[data-k="force_2d"]')

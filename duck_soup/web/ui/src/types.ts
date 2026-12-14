@@ -23,6 +23,8 @@ export interface Source {
   x_field?: string
   y_field?: string
   geom_field?: string
+  /** The dataset to read in a .zip (a path inside it), when it holds several. */
+  member?: string
   /** Request headers for a source read over HTTP; values may hold ${ENV_VAR}. */
   headers?: Record<string, string>
 }
@@ -360,6 +362,8 @@ export interface MetaResponse {
   // taking header_row: config.TABULAR_GEOM_FORMATS / HEADER_ROW_FORMATS.
   tabular_geom_formats: SourceFormat[]
   header_row_formats: SourceFormat[]
+  /** Vector file formats read from a .zip, taking `member`: config.ARCHIVE_FORMATS. */
+  archive_formats: SourceFormat[]
   aggregate_hows: AggregateHow[]
   numeric_aggregate_hows: AggregateHow[]
   /** The SQL of each `how`, with {col} for the quoted column. */
@@ -385,7 +389,7 @@ export interface InspectColumn {
 // source_progress).
 export interface SourceProgress {
   // 'http': an http_lookup step's requests (http_lookup.start_job), `source` naming the step.
-  stage: 'queued' | 'download' | 'convert' | 'http'
+  stage: 'queued' | 'download' | 'extract' | 'convert' | 'http'
   source?: string
   bytes?: number
   total?: number | null

@@ -64,6 +64,7 @@ in Docker, that's the container, so only mounted folders are visible.
 | **id** | Your handle for the source, used by `base`, steps and derived sources. |
 | **format** | Detected from the file extension when possible (marked *from extension*). |
 | **uri / path / url** | A file path, a `.gdb` folder, a service URL or a Postgres connection string. The folder button opens the [file browser](#the-file-browser) at the current file's folder (or the project folder). |
+| **file in the zip** | `member`: shown for a vector file in a `.zip`. Only needed when the zip holds several datasets of the format; the badge names them. See [Zipped files](../reference/sources.md#zipped-files). |
 | **layer / typename / sheet / collection** | Filled with the layers, feature types, sheets, collections or tables found in the source. Pick one. |
 | **crs** | Detected from the data where possible (marked *detected*). Searchable list of common EPSG codes. |
 | **repair invalid geometry** | `make_valid`: on by default. |
@@ -123,6 +124,7 @@ the card's badge shows the progress in place of *inspecting…*:
 
 - *downloading… 23.4 MB · 4.1 MB/s*, or with a percentage when the server sends the file
   size.
+- *unzipping… 40%*, for a [zipped file](../reference/sources.md#zipped-files), once per zip.
 - *converting to Parquet for fast previews… 12 s*.
 
 The status at the top of the editor shows the same while a preview waits on the source, or
