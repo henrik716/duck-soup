@@ -2,7 +2,7 @@
 
 [![DuckDB](https://img.shields.io/badge/Powered%20by-DuckDB-orange.svg)](https://duckdb.org/)
 [![Output](https://img.shields.io/badge/Output-GeoPackage%20%7C%20GeoParquet-blue.svg)](https://www.geopackage.org/)
-[![Docs](https://img.shields.io/badge/docs-user%20guide-9d85ff.svg)](https://henrik716.github.io/duck-soup/)
+[![Docs](https://img.shields.io/badge/docs-user%20guide-3b178c.svg)](https://henrik716.github.io/duck-soup/)
 
 📖 **Full user guide: https://henrik716.github.io/duck-soup/**
 

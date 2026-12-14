@@ -420,7 +420,8 @@ def capture(url: str, channel: str, only: set[str]) -> None:
                   const row = document.querySelectorAll('.pipeline-card .pl-mapping > .map-item')[3]
                   const i = row.querySelector('[data-valwrap] input')
                   i.value = 'nearest_stp'; i.dispatchEvent(new Event('input', { bubbles: true })) }""")
-                page.wait_for_selector(".problem-locator", timeout=30000)
+                # The problem is listed in the Problems tab, hidden until that tab is open.
+                page.wait_for_selector(".problem-locator", state="attached", timeout=30000)
                 page.add_style_tag(content="#status { display: none !important }")  # as above
                 page.click("#tab-btn-problems")
                 page.wait_for_timeout(500)

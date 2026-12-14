@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "duck-soup-etl"
-version = "1.12.0"
+version = "2.0.0"
 # Capped at the newest Python the pinned DuckDB has wheels for: on a newer one pip and uv
 # build DuckDB from source, which needs a C++ compiler. Raise it with the DuckDB pin.
 requires-python = ">=3.11,<3.15"

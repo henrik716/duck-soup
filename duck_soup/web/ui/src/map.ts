@@ -108,8 +108,8 @@ function colors(): { feature: string; selected: string; accent: string; ink: str
     // along with the map's drawn features.
     feature: read('--map-feature', '#ff5ec4'),
     selected: read('--map-selected', '#6a3fd6'),
-    accent: read('--accent', '#9d85ff'),
-    ink: read('--ink', '#f0edff'),
+    accent: read('--accent', '#b3aef5'),
+    ink: read('--ink', '#f2f2ff'),
   }
   return _colors
 }

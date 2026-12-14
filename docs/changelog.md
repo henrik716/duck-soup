@@ -7,6 +7,23 @@ loads or what it writes are listed under **Upgrading** at the top of each sectio
 To upgrade, see [Install](getting-started/install.md); `duck-soup --version` and the badge
 next to the editor's name show the version you're running.
 
+## 2.0 — 2026-12-14
+
+A new look. Pipelines load and run exactly as in 1.12: nothing changes in the YAML or in what
+a run writes.
+
+**Editor**
+
+- New colours: an indigo palette in place of the violet one, in both the dark and the light
+  theme. Filled buttons (**run**, **select** in the file browser, the active choice of a
+  toggle) are a deep indigo with white text; links, icons and focus rings use a lighter
+  indigo on the dark theme so they stay crisp on the panels. The teal for spatial things
+  and the map's feature colours are unchanged. (2.0.0)
+
+**Docs**
+
+- The docs site uses the same palette, and its screenshots show the new colours. (2.0.0)
+
 ## 1.12 — 2026-12-14
 
 **Editor**

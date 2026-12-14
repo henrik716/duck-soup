@@ -1138,7 +1138,8 @@ function wirePreviewControls(): void {
   const bboxBtn = qs<HTMLButtonElement>('#bboxToggleBtn')
   const setBboxBtnVisual = () => {
     if (!bboxBtn) return
-    bboxBtn.style.background = bboxMode ? 'var(--accent)' : ''
+    bboxBtn.style.background = bboxMode ? 'var(--accent-fill)' : ''
+    bboxBtn.style.borderColor = bboxMode ? 'var(--accent-fill-border)' : ''
     bboxBtn.style.color = bboxMode ? 'var(--on-accent)' : ''
     bboxBtn.style.fontWeight = bboxMode ? '600' : ''
     bboxBtn.setAttribute('aria-pressed', String(bboxMode))

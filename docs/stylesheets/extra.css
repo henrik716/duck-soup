@@ -1,20 +1,23 @@
-/* Echo the editor's palette (duck_soup/web/ui/src/styles.css): violet accent, teal "spatial". */
+/* Echo the editor's palette (duck_soup/web/ui/src/styles.css): Persian indigo brand, teal "spatial". */
 :root {
-  --ds-accent: #9d85ff;
+  --ds-accent: #b3aef5;
+  --ds-fill: #3b178c;
+  --ds-fill-hover: #32127a;
   --ds-spatial: #00ebd7;
 }
 
 [data-md-color-scheme="slate"] {
-  --md-default-bg-color: #0d0a1f;
-  --md-primary-fg-color: #1b1640;
+  --md-default-bg-color: #0d0725;
+  --md-primary-fg-color: #1e0d4e;
   --md-accent-fg-color: var(--ds-spatial);
   --md-typeset-a-color: var(--ds-accent);
-  --md-code-bg-color: #15112e;
+  --md-code-bg-color: #170c3b;
 }
 
 [data-md-color-scheme="default"] {
-  --md-primary-fg-color: #5b3fd6;
-  --md-typeset-a-color: #5b3fd6;
+  --md-primary-fg-color: var(--ds-fill);
+  --md-primary-fg-color--dark: var(--ds-fill-hover);
+  --md-typeset-a-color: #4c33a2;
 }
 
 .md-header__title,
@@ -58,9 +61,9 @@
   border-radius: 50%;
 }
 
-/* The light scheme's header is the violet itself: use a paler one there. */
+/* The light scheme's header is the brand indigo itself: use a paler one there. */
 [data-md-color-scheme="default"] .md-header__topic:first-child::after {
-  border-color: #c4b0ff;
+  border-color: #d1cefe;
 }
 
 /* Material hides the header logo below its desktop breakpoint (it only shows in the drawer).
@@ -112,13 +115,13 @@
 }
 
 [data-md-color-scheme="default"] .ds-hero h1 .ds-dot {
-  border-color: #5b3fd6;
+  border-color: var(--ds-fill);
 }
 
 .ds-hero img {
   width: 96px;
   border-radius: 16px;
-  box-shadow: 0 0 24px rgba(157, 133, 255, 0.35);
+  box-shadow: 0 0 24px rgba(141, 131, 227, 0.35);
 }
 
 .ds-hero p.tagline {
@@ -126,8 +129,28 @@
   opacity: 0.85;
 }
 
+/* Primary CTA buttons: Waystones Persian indigo fill (#3b178c) hovering to #32127a in both schemes. */
+.md-typeset .md-button--primary {
+  background-color: var(--ds-fill);
+  border-color: var(--ds-fill);
+  color: #ffffff;
+}
+.md-typeset .md-button--primary:hover,
+.md-typeset .md-button--primary:focus {
+  background-color: var(--ds-fill-hover);
+  border-color: var(--ds-fill-hover);
+  color: #ffffff;
+}
+[data-md-color-scheme="slate"] .md-typeset .md-button--primary {
+  border-color: rgba(179, 174, 245, 0.45);
+}
+[data-md-color-scheme="slate"] .md-typeset .md-button--primary:hover,
+[data-md-color-scheme="slate"] .md-typeset .md-button--primary:focus {
+  border-color: rgba(209, 206, 254, 0.7);
+}
+
 /* Material draws outline buttons in --md-primary-fg-color, which in slate is the near-black
-   header colour (#1b1640) — invisible on the dark page until hovered. Use the accent instead. */
+   header colour (#1e0d4e) — invisible on the dark page until hovered. Use the accent instead. */
 [data-md-color-scheme="slate"] .md-typeset .md-button:not(.md-button--primary):not(:hover):not(:focus) {
   color: var(--ds-accent);
   border-color: var(--ds-accent);
@@ -137,7 +160,7 @@
 .md-typeset img.screenshot {
   display: block;
   margin: 1rem auto;
-  border: 1px solid rgba(157, 133, 255, 0.35);
+  border: 1px solid rgba(141, 131, 227, 0.35);
   border-radius: 8px;
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
 }
