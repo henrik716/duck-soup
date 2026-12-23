@@ -104,8 +104,9 @@ Multi-line expressions keep their formatting in the saved YAML.
 ## Codelist panel
 
 Choosing `codelist` and clicking **configure rules** opens a panel for translating one column's
-values. Set the **source column** and whether matching is **case-insensitive** (the default),
-then pick a mode:
+values. Set the **source column** and whether matching is **case-insensitive** (the default).
+Give a **delimiter** if a cell holds several values, such as `Laks, Ørret`: each one is then
+translated on its own. Then pick a mode:
 
 === "rules"
 
@@ -119,6 +120,11 @@ then pick a mode:
 
     Point at a CSV file and name its **key column** (matched against the source column) and
     **value column** (the output). Use this for code tables with hundreds of entries.
+
+=== "shared codelist"
+
+    Pick one of the codelists defined under `codelists:` in the YAML, which several columns and
+    pipelines can use. See [Shared codelists](../reference/mapping.md#shared-codelists).
 
 ![The codelist panel in rules mode](../assets/screenshots/codelist-drawer-light.png#only-light){ .screenshot loading=lazy }
 ![The codelist panel in rules mode](../assets/screenshots/codelist-drawer-dark.png#only-dark){ .screenshot loading=lazy }

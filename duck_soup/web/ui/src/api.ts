@@ -10,6 +10,7 @@ import type {
   InspectResponse,
   MetaResponse,
   ParseYamlResponse,
+  PipelineListResponse,
   PipelineLoadResponse,
   PlanResponse,
   PreviewResponse,
@@ -52,12 +53,21 @@ export async function fetchVersion(): Promise<VersionResponse | null> {
   }
 }
 
-export async function fetchPipelineNames(): Promise<string[]> {
-  return (await fetch('/api/pipelines')).json()
+/** `?folder=…` for a pipeline folder other than the project's own (''). */
+const inFolder = (folder: string) => (folder ? `?folder=${encodeURIComponent(folder)}` : '')
+
+/** Null when the folder isn't there. */
+export async function fetchPipelineList(folder: string): Promise<PipelineListResponse | null> {
+  const r = await fetch('/api/pipelines' + inFolder(folder))
+  return r.ok ? r.json() : null
 }
 
-export async function fetchPipeline(name: string): Promise<PipelineLoadResponse> {
-  const r = await fetch('/api/pipelines/' + encodeURIComponent(name))
+function encodePipelinePath(name: string): string {
+  return name.split('/').map(encodeURIComponent).join('/')
+}
+
+export async function fetchPipeline(name: string, folder: string): Promise<PipelineLoadResponse> {
+  const r = await fetch('/api/pipelines/' + encodePipelinePath(name) + inFolder(folder))
   if (!r.ok) {
     let detail = r.statusText
     try { detail = (await r.json()).detail ?? detail } catch { /* body wasn't JSON */ }
@@ -66,8 +76,8 @@ export async function fetchPipeline(name: string): Promise<PipelineLoadResponse>
   return r.json()
 }
 
-export async function savePipeline(name: string, config: Config): Promise<Response> {
-  return fetch('/api/pipelines/' + encodeURIComponent(name), {
+export async function savePipeline(name: string, folder: string, config: Config): Promise<Response> {
+  return fetch('/api/pipelines/' + encodePipelinePath(name) + inFolder(folder), {
     method: 'POST',
     headers: JSON_HEADERS,
     body: JSON.stringify({ config }),
@@ -114,13 +124,19 @@ export async function previewConfig(
   /** Run the chain on the first `sample` base features only (a live check), rather than
    *  on all the data a dissolve or summarize step would otherwise read. */
   sample?: number,
+  /** Output layer index or name to preview (default: 0). */
+  layer?: number | string,
 ): Promise<PreviewResponse> {
   const r = await fetch('/api/preview', {
     method: 'POST',
     headers: JSON_HEADERS,
     // A live check (the one kind of preview with a `sample`) never sends an http_lookup
     // step's requests: it goes without responses that aren't cached yet.
-    body: JSON.stringify({ config, pipeline_idx, limit, preview_until_step, bbox, rejects, client, sample, cached_http: sample !== undefined }),
+    body: JSON.stringify({
+      config, pipeline_idx, limit, preview_until_step, bbox, rejects, client, sample,
+      ...(layer !== undefined ? { layer } : {}),
+      cached_http: sample !== undefined,
+    }),
   })
   return r.json()
 }
@@ -175,27 +191,27 @@ export async function fetchCounts(
   return okJson(r, '/api/counts')
 }
 
-export async function fetchRuns(name: string): Promise<RunRecord[]> {
-  const r = await fetch('/api/runs/' + encodeURIComponent(name))
+export async function fetchRuns(name: string, folder: string): Promise<RunRecord[]> {
+  const r = await fetch('/api/runs/' + encodePipelinePath(name) + inFolder(folder))
   if (!r.ok) return []
   return (await r.json()).runs
 }
 
-export async function fetchRun(name: string, id: string): Promise<RunRecord | null> {
-  const r = await fetch(`/api/runs/${encodeURIComponent(name)}/${encodeURIComponent(id)}`)
+export async function fetchRun(name: string, folder: string, id: string): Promise<RunRecord | null> {
+  const r = await fetch(`/api/runs/${encodePipelinePath(name)}/${encodeURIComponent(id)}${inFolder(folder)}`)
   return r.ok ? r.json() : null
 }
 
-/** `name` keys the run history: the saved config's name. */
+/** `name` and `folder` key the run history: the saved config's name, and the pipeline folder. */
 // No timeout: a run takes as long as it takes, in its own engine process on the server
 // (previews keep working meanwhile), and cancelRun stops it.
 /** `reuseDownloads` (minutes): remote files downloaded at most that long ago are used as
  *  they are instead of being downloaded again. */
-export async function runConfig(config: Config, name?: string, reuseDownloads?: number): Promise<RunResponse> {
+export async function runConfig(config: Config, name: string, folder: string, reuseDownloads?: number): Promise<RunResponse> {
   const r = await fetch('/api/run', {
     method: 'POST',
     headers: JSON_HEADERS,
-    body: JSON.stringify({ config, name, reuse_downloads: reuseDownloads ?? null }),
+    body: JSON.stringify({ config, name, folder, reuse_downloads: reuseDownloads ?? null }),
   })
   return r.json()
 }

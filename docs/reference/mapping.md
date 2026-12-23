@@ -141,7 +141,48 @@ For big code tables, point at a CSV instead of listing rules:
     default: "Unidentified"
 ```
 
-A codelist has either `cases` or `file`, not both.
+A codelist has exactly one of `cases`, `file`, or `ref`.
+
+### Multi-value cells (`delimiter`)
+
+Set `delimiter` (for example `","`) when one cell holds several values. Each value is trimmed,
+translated, and joined again in the same order with the same delimiter. A value with no match
+becomes the `default`, or is left out when there is none.
+
+### Shared codelists
+
+Define reusable codelists once at the top level of the config under `codelists:` and reference
+them by name with `ref:`:
+
+```yaml
+codelists:
+  species_labels:
+    delimiter: ", "
+    cases:
+      - {match: "Laks", value: "Salmon"}
+      - {match: "Ørret", value: "Trout"}
+    default: "Unknown"
+```
+
+Then in any pipeline or layer mapping:
+
+```yaml
+- to: species
+  codelist:
+    source: raw_species
+    ref: species_labels
+```
+
+A `default` or `delimiter` next to `ref` replaces the shared one. In the editor, pick **shared
+codelist** in the codelist panel; the shared codelists themselves are edited in the YAML.
+
+### Helper SQL functions
+
+Besides DuckDB's own functions, expressions can call:
+
+- `initcap(text)`: a capital first letter in each word and the rest lower case, also after a
+  hyphen or a bracket (`SØR-ODAL (VEST)` → `Sør-Odal (Vest)`).
+- `to_mgrs(lon, lat)` and `to_geohash(lon, lat)`.
 
 !!! tip "Codelist or attribute join?"
     A codelist produces **one** translated column. If you need several columns from the same

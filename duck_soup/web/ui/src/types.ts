@@ -25,6 +25,10 @@ export interface Source {
   geom_field?: string
   /** The dataset to read in a .zip (a path inside it), when it holds several. */
   member?: string
+  /** Flatten nested JSON objects inside GeoJSON properties (geojson only). */
+  flatten_nested?: boolean
+  /** Skip this local file source when missing on disk (merge sources only). */
+  optional?: boolean
   /** Request headers for a source read over HTTP; values may hold ${ENV_VAR}. */
   headers?: Record<string, string>
 }
@@ -35,6 +39,8 @@ export interface DerivedSource {
   where?: string
   buffer?: number
   make_valid?: boolean
+  columns?: MapItem[]
+  drop?: string[]
 }
 
 // `branch` (shared by every step type): apply this step to a named branch
@@ -236,7 +242,9 @@ export interface Filter {
 
 export interface Merge {
   type: 'merge'
-  source: string
+  source?: string
+  sources?: string[]
+  source_field?: string
   branch?: string
 }
 
@@ -262,6 +270,7 @@ export interface HttpLookup {
   params?: Record<string, string>
   headers?: Record<string, string>
   records?: string
+  match?: 'first' | 'all'
   fields?: Record<string, string>
   status_field?: string
   max_rate?: number
@@ -293,6 +302,16 @@ export interface CodeCase {
   is_blank?: boolean
 }
 
+export interface CodeListDef {
+  case_insensitive?: boolean
+  cases?: CodeCase[]
+  default?: string
+  file?: string
+  file_match_col?: string
+  file_value_col?: string
+  delimiter?: string
+}
+
 export interface CodeList {
   source: string
   case_insensitive?: boolean
@@ -301,6 +320,8 @@ export interface CodeList {
   file?: string
   file_match_col?: string
   file_value_col?: string
+  ref?: string
+  delimiter?: string
 }
 
 export interface MapItem {
@@ -349,11 +370,25 @@ export interface Config {
   output: string
   overwrite?: boolean
   metadata?: DatasetMetadata
+  codelists?: Record<string, CodeListDef>
   pipelines: PipelineDef[]
 }
 
 // API response shapes
+/** GET /api/pipelines: the pipelines in a folder. */
+export interface PipelineListResponse {
+  /** '' for the project's own pipelines/, else the absolute path. */
+  folder: string
+  /** The absolute path either way. */
+  path: string
+  /** 'Mallards', or 'Birds/Mallards' in a subfolder. */
+  names: string[]
+  truncated: boolean
+}
+
 export interface MetaResponse {
+  /** The project folder's absolute path. */
+  project: string
   formats: SourceFormat[]
   predicates: JoinPredicate[]
   funcs: MapFunc[]

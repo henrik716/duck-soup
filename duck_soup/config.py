@@ -127,6 +127,18 @@ class Source(BaseModel):
         description="The dataset to read inside a .zip, as a path in the archive (e.g. "
         "data/roads.gdb); only needed when it holds several",
     )
+    # GeoJSON-only: flatten nested JSON objects inside `properties`
+    flatten_nested: bool = Field(
+        False,
+        description="Flatten nested objects inside GeoJSON properties into separate columns "
+        "(GDAL FLATTEN_NESTED_ATTRIBUTES=YES; geojson only)",
+    )
+    # Local file source that may be absent on disk when used in a `merge` step
+    optional: bool = Field(
+        False,
+        description="Skip this source instead of failing when the local file does not exist "
+        "(non-base local file sources used in merge steps only)",
+    )
     # Sources read over HTTP
     headers: dict[str, str] = Field(
         default_factory=dict,
@@ -219,6 +231,25 @@ class Source(BaseModel):
         if self.header_row is not None and self.format not in HEADER_ROW_FORMATS:
             raise ValueError(
                 f"source '{self.id}': 'header_row' only applies to xlsx/csv sources"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _check_flatten_nested(self):
+        if self.flatten_nested and self.format != "geojson":
+            raise ValueError(
+                f"source '{self.id}': 'flatten_nested' only applies to geojson sources"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _check_optional(self):
+        if not self.optional:
+            return self
+        remote = self.uri.lower().startswith(("http://", "https://"))
+        if self.format in HTTP_SERVICE_FORMATS or self.format == "postgres" or remote:
+            raise ValueError(
+                f"source '{self.id}': 'optional' only applies to local file sources"
             )
         return self
 
@@ -725,9 +756,51 @@ class RemoveDuplicates(StepBase, RejectsMixin):
 
 class Merge(StepBase):
     type: Literal["merge"] = "merge"
-    source: str = Field(
-        ..., description="id of the source (or derived_source) to append via UNION ALL BY NAME"
+    source: Optional[str] = Field(
+        None,
+        description="id of one source (or derived_source) to append via UNION ALL BY NAME",
     )
+    sources: list[str] = Field(
+        default_factory=list,
+        description="ids of several sources to append in one flat UNION ALL BY NAME (instead of `source`)",
+    )
+    source_field: Optional[str] = Field(
+        None,
+        description="Optional output column recording which source id each row came from "
+        "(replaces a column of that name)",
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _clean_merge_fields(cls, data):
+        if isinstance(data, dict):
+            data = dict(data)
+            if isinstance(data.get("source_field"), str) and not data["source_field"].strip():
+                data["source_field"] = None
+            if isinstance(data.get("sources"), list):
+                data["sources"] = [
+                    s.strip() if isinstance(s, str) else s
+                    for s in data["sources"] if not isinstance(s, str) or s.strip()
+                ]
+        return data
+
+    @model_validator(mode="after")
+    def _check_merge_sources(self):
+        if self.source and self.sources:
+            raise ValueError("merge: set either 'source' or 'sources', not both")
+        # An empty `source: ""` is a step still being configured in the editor: it loads, and
+        # the engine refuses to run it.
+        if self.source is None and not self.sources:
+            raise ValueError("merge: set 'source' (one id) or 'sources' (a list of ids)")
+        if self.source_field and self.source_field.lower() in ("geom", "__src_row"):
+            raise ValueError(f"merge: '{self.source_field}' is reserved; give source_field another name")
+        return self
+
+    @property
+    def all_sources(self) -> list[str]:
+        if self.sources:
+            return list(self.sources)
+        return [self.source] if self.source else []
 
 
 _URL_PLACEHOLDER = re.compile(r"\{\{|\}\}|\{([^{}]*)\}")
@@ -764,8 +837,14 @@ class HttpLookup(StepBase, RejectsMixin):
     )
     records: Optional[str] = Field(
         None,
-        description="Dot path to the list of hits in the JSON response (e.g. adresser); the "
-        "first hit is used. Empty: the whole response is the hit",
+        description="Dot path to the list of hits in the JSON response (e.g. adresser). With "
+        "match: first (default), the first hit is used; with match: all, one row is emitted per hit. "
+        "Empty: the whole response is the hit",
+    )
+    match: Literal["first", "all"] = Field(
+        "first",
+        description="'first' (default): keep the first element of `records`. "
+        "'all': fan out one output row per element of `records`",
     )
     fields: dict[str, str] = Field(
         default_factory=dict,
@@ -800,6 +879,8 @@ class HttpLookup(StepBase, RejectsMixin):
             raise ValueError("http_lookup: 'params' needs 'url' (url_column is sent as-is)")
         if url and any(not c for c in url_template_columns(url)):
             raise ValueError("http_lookup: '{}' in the url needs a column name, e.g. {address}")
+        if self.match == "all" and not (self.records or "").strip():
+            raise ValueError("http_lookup: match: all requires 'records' to name the JSON array")
         return self
 
 
@@ -828,10 +909,10 @@ class Snapshot(StepBase):
 
 
 class DerivedSource(BaseModel):
-    """A filtered/buffered view of an existing source or derived_source.
+    """A filtered/buffered/reshaped view of an existing source or derived_source.
 
     Registered in the same `src_<id>` namespace as ordinary sources, so any
-    join step's `source:` can target it exactly like a real source.
+    join or merge step's `source:` can target it exactly like a real source.
     """
 
     id: str = Field(..., description="Unique handle used to reference this derived source")
@@ -841,8 +922,19 @@ class DerivedSource(BaseModel):
     make_valid: bool = Field(
         True, description="Repair invalid geometry (ST_MakeValid) when deriving"
     )
+    columns: list[MapItem] = Field(
+        default_factory=list,
+        description="Columns to add or overwrite on this derived source, with the same rules as the mapping",
+    )
+    drop: list[str] = Field(default_factory=list, description="Columns to remove from this derived source")
 
     model_config = {"populate_by_name": True}
+
+    @model_validator(mode="after")
+    def _keep_geom(self):
+        if any(c.lower() == "geom" for c in self.drop):
+            raise ValueError(f"derived_source '{self.id}': 'geom' can't be dropped")
+        return self
 
 
 class CodeCase(BaseModel):
@@ -864,12 +956,42 @@ class CodeCase(BaseModel):
         return self
 
 
-class CodeList(BaseModel):
-    """Translate one column's value via rules, or via a CSV lookup table.
+class CodeListDef(BaseModel):
+    """A reusable codelist defined at the Config level and referenced via `codelist: {source, ref}`."""
 
-    Either give `cases` (small, inline, evaluated top-to-bottom, first match
-    wins) or `file` (a CSV with a key column and a value column, for large
-    code tables). Not both.
+    case_insensitive: bool = True
+    cases: list[CodeCase] = Field(default_factory=list)
+    default: Optional[str] = None
+    file: Optional[str] = None
+    file_match_col: Optional[str] = None
+    file_value_col: Optional[str] = None
+    delimiter: Optional[str] = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _clean_delimiter(cls, data):
+        if isinstance(data, dict) and data.get("delimiter") == "":
+            data = {**data, "delimiter": None}
+        return data
+
+    @model_validator(mode="after")
+    def _cases_xor_file(self):
+        if bool(self.cases) == bool(self.file):
+            raise ValueError(
+                "codelist definition needs either inline 'cases' or a 'file' lookup, not both/neither"
+            )
+        if self.file and not (self.file_match_col and self.file_value_col):
+            raise ValueError("file-based codelist needs file_match_col and file_value_col")
+        return self
+
+
+class CodeList(BaseModel):
+    """Translate one column's value via rules, a CSV lookup table, or a shared Config codelist.
+
+    Give exactly one of `cases` (inline, evaluated top-to-bottom, first match wins), `file`
+    (CSV lookup table), or `ref` (name of an entry in the Config's top-level `codelists:`).
+    With `delimiter`, the source value is split on that separator, each token translated,
+    and the results rejoined.
     """
 
     source: str = Field(..., description="Column whose value is being translated")
@@ -879,12 +1001,27 @@ class CodeList(BaseModel):
     file: Optional[str] = Field(None, description="CSV file for a lookup-table codelist")
     file_match_col: Optional[str] = Field(None, description="Key column in the CSV")
     file_value_col: Optional[str] = Field(None, description="Output column in the CSV")
+    ref: Optional[str] = Field(None, description="Name of a shared codelist in Config.codelists")
+    delimiter: Optional[str] = Field(
+        None, description="Split multi-value cells on this separator, translate each token, and rejoin",
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _clean_blank_opts(cls, data):
+        if isinstance(data, dict):
+            data = dict(data)
+            for k in ("ref", "file", "delimiter"):
+                if data.get(k) == "":
+                    data[k] = None
+        return data
 
     @model_validator(mode="after")
     def _cases_xor_file(self):
-        if bool(self.cases) == bool(self.file):
+        n = sum(bool(x) for x in (self.cases, self.file, self.ref))
+        if n != 1:
             raise ValueError(
-                "codelist needs either inline 'cases' or a 'file' lookup, not both/neither"
+                "codelist needs either inline 'cases', a 'file' lookup, or a shared 'ref' (exactly one)"
             )
         if self.file and not (self.file_match_col and self.file_value_col):
             raise ValueError("file-based codelist needs file_match_col and file_value_col")
@@ -937,6 +1074,9 @@ class MapItem(BaseModel):
                 f"mapping '{self.to}' needs exactly one of from/const/expr/func/codelist"
             )
         return self
+
+
+DerivedSource.model_rebuild()
 
 
 class Attributes(StepBase):
@@ -1074,11 +1214,19 @@ def _validate_refs(
 ) -> None:
     """Check that base/derived_source/step references all resolve."""
     ids = {s.id for s in sources}
+    optional_ids = {s.id for s in sources if s.optional}
     if base and base not in ids:
         raise ValueError(f"base '{base}' is not among sources {sorted(ids)}")
+    if base and base in optional_ids:
+        raise ValueError(f"source '{base}': 'optional' can't be set on the base source")
     for ds in derived_sources:
         if ds.from_ not in ids:
             raise ValueError(f"derived_source '{ds.id}' references unknown source '{ds.from_}'")
+        if ds.from_ in optional_ids:
+            raise ValueError(
+                f"derived_source '{ds.id}' references optional source '{ds.from_}'; "
+                "'optional' is only supported on sources used directly in merge steps"
+            )
         ids.add(ds.id)
     # Snapshots only become referenceable by steps *after* them (as a
     # source: or a branch:), so branches grows as we walk the list in order.
@@ -1094,9 +1242,20 @@ def _validate_refs(
             continue
         if st.branch and st.branch not in branches:
             raise ValueError(f"step references unknown branch '{st.branch}'")
+        if isinstance(st, Merge):
+            for sid in st.all_sources:
+                if sid not in ids:
+                    raise ValueError(f"step references unknown source '{sid}'")
+            continue
         # Skip empty-string source — step is still being configured in the editor.
-        if hasattr(st, 'source') and st.source and st.source not in ids:
-            raise ValueError(f"step references unknown source '{st.source}'")
+        if hasattr(st, 'source') and st.source:
+            if st.source not in ids:
+                raise ValueError(f"step references unknown source '{st.source}'")
+            if st.source in optional_ids:
+                raise ValueError(
+                    f"step '{st.type}' references optional source '{st.source}'; "
+                    "'optional' is only supported on sources used in merge steps"
+                )
 
 
 def geometry_before_steps(base_has_geometry: bool, steps: list) -> tuple[list[bool], bool]:
@@ -1226,6 +1385,10 @@ class Config(BaseModel):
     output: str
     overwrite: bool = True
     metadata: Optional[DatasetMetadata] = None
+    codelists: dict[str, CodeListDef] = Field(
+        default_factory=dict,
+        description="Named codelists shared across pipelines and layers (referenced via codelist.ref)",
+    )
     pipelines: list[PipelineDef]
 
     @model_validator(mode="after")
@@ -1236,6 +1399,23 @@ class Config(BaseModel):
         rejects = [name for p in self.pipelines for name in reject_layer_names(p.steps)]
         _check_reject_names(layers, rejects)
         _check_parquet_layer_names(self.output, layers + rejects)
+        # Validate every shared codelist ref resolves against Config.codelists.
+        for p in self.pipelines:
+            items: list[MapItem] = list(p.mapping)
+            for lyr in p.layers:
+                items.extend(lyr.mapping)
+            for ds in p.derived_sources:
+                items.extend(ds.columns)
+            for st in p.steps:
+                if isinstance(st, Attributes):
+                    items.extend(st.columns)
+            for item in items:
+                if item.codelist and item.codelist.ref:
+                    if item.codelist.ref not in self.codelists:
+                        raise ValueError(
+                            f"mapping '{item.to}': unknown shared codelist '{item.codelist.ref}' "
+                            f"(defined: {sorted(self.codelists)})"
+                        )
         return self
 
     @property
@@ -1271,7 +1451,7 @@ def _upgrade_single_pipeline(data: dict) -> dict:
     out = _normalise_layer_shorthand(dict(out), ("crs", "mapping", "filter"), overwrite=True)
     pipeline = {k: data[k] for k in _PIPELINE_KEYS if k in data}
     pipeline["layers"] = out.get("layers", [])
-    upgraded = {k: data[k] for k in ("name", "description") if k in data}
+    upgraded = {k: data[k] for k in ("name", "description", "codelists") if k in data}
     return {
         **upgraded, "output": out["path"], "overwrite": out.get("overwrite", True),
         "pipelines": [pipeline],

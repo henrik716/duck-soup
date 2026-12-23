@@ -378,6 +378,19 @@ def test_cli_run_defaults_to_duck_soup_root(tmp_path, _isolated_run_history):
     assert len(history.list_runs(_isolated_run_history, "p")) == 1
 
 
+def test_cli_run_of_a_project_pipeline_in_a_subfolder(tmp_path):
+    """Recorded under the name the editor lists it by, pipelines/Birds/p.yaml → Birds/p."""
+    cfg = yaml.safe_load((PIPELINES_DIR / "test.yaml").read_text(encoding="utf-8"))
+    cfg["output"] = str(tmp_path / "out.gpkg")
+    pipeline = tmp_path / "pipelines" / "Birds" / "p.yaml"
+    pipeline.parent.mkdir(parents=True)
+    pipeline.write_text(yaml.safe_dump(cfg), encoding="utf-8")
+
+    assert cli.main(["run", str(pipeline), "--history-dir", str(tmp_path)]) == 0
+    assert len(history.list_runs(tmp_path, "Birds/p")) == 1
+    assert history.list_runs(tmp_path, "p") == []
+
+
 # ---- web API ---------------------------------------------------------------
 
 @pytest.fixture()

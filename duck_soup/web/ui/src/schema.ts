@@ -3,10 +3,11 @@ import { SOURCE_SCHEMAS } from './state'
 import { setComboOptions, ensureComboOption, type ComboOptionDef } from './combo'
 import { mapRow } from './cards/map-row'
 import { showToast } from './toast'
-import type { SourceProgress } from './types'
+import type { MapItem, SourceProgress } from './types'
 import { renderIcons } from './icons'
 import { exprValue } from './expr-field'
 import { exprColumn, exprMentions } from './aggregates'
+import { derivedColumns, splitList } from './step-sources'
 
 // ---- slow-source progress (download / Parquet conversion) ----
 const mb = (n: number) => `${(n / 1e6).toFixed(1)} MB`
@@ -155,11 +156,24 @@ export function resolveSchemaScoped(scope: Element, id: string, seen = new Set<s
   const derivedCard = [...scope.querySelectorAll('.pl-derived-sources > .card')]
     .find(c => (c.querySelector<HTMLInputElement>('[data-k="id"]')?.value ?? '').trim() === id)
   const fromId = (derivedCard?.querySelector<HTMLInputElement>('[data-k="from"]')?.value ?? '').trim()
-  if (fromId) return resolveSchemaScoped(scope, fromId, seen)
+  if (derivedCard && fromId) {
+    const set = (derivedCard as HTMLElement & { _columns?: MapItem[] })._columns ?? []
+    const drop = splitList(derivedCard.querySelector<HTMLInputElement>('[data-k="drop"]')?.value ?? '')
+    return derivedColumns(resolveSchemaScoped(scope, fromId, seen), set.map(c => c.to), drop)
+  }
   if (collectSnapshotIdsScoped(scope).includes(id)) {
     return [...collectAvailableColumnsScoped(scope)].map(name => ({ name, type: '' }))
   }
   return []
+}
+
+/** The columns of the sources a merge step card adds the rows of. */
+function mergedColumns(scope: Element, card: Element, skipSnapshots = false): { name: string; type: string }[] {
+  const field = (k: string) => card.querySelector<HTMLInputElement>(`[data-k="${k}"]`)?.value.trim() ?? ''
+  const several = splitList(field('sources'))
+  const ids = several.length ? several : splitList(field('source'))
+  const snapshots = skipSnapshots ? collectSnapshotIdsScoped(scope) : []
+  return ids.filter(id => !snapshots.includes(id)).flatMap(id => resolveSchemaScoped(scope, id))
 }
 
 /** The columns a step card adds to the rows: a join's pulled fields (and nearest_neighbor's
@@ -174,6 +188,8 @@ export function stepOutputColumns(stepCard: Element): string[] {
     ...values('[data-k="distance_field"]'),
     // explode's part number
     ...values('[data-k="part_field"]'),
+    // merge's optional source tag column
+    ...values('[data-k="source_field"]'),
     ...values('[data-hfields] .kv [data-fo]'),
     ...values('[data-k="status_field"]'),
     // make_points gives the rows geometry (from a base source without any).
@@ -240,10 +256,10 @@ export function collectColumnsBeforeStep(scope: Element, stepCard: Element): Ava
       values(card, '.st-columns > .map-item [data-to]').forEach(n => add(cols, n, '', origin))
       values(card, '[data-drop-col]').forEach(n => cols.delete(n.toLowerCase()))
     } else if (type === 'merge') {
-      const src = card.querySelector<HTMLInputElement>('[data-k="source"]')?.value.trim() || ''
-      ;(src ? resolveSchemaScoped(scope, src) : []).forEach(c => {
+      mergedColumns(scope, card).forEach(c => {
         if (!cols.has(c.name.toLowerCase())) add(cols, c.name, c.type || '', origin)
       })
+      stepOutputColumns(card).forEach(n => add(cols, n, '', origin))
     } else {
       stepOutputColumns(card).forEach(n => add(cols, n, '', origin))
     }
@@ -372,7 +388,14 @@ export function collectAvailableColumnsScoped(scope: Element): Set<string> {
   const baseId = scope.querySelector<HTMLInputElement>('.pl-base')?.value
   const cols = new Set<string>()
   if (baseId && SOURCE_SCHEMAS[baseId]) SOURCE_SCHEMAS[baseId].forEach(c => cols.add(c.name))
-  scope.querySelectorAll('.pl-steps > .card').forEach(st => stepOutputColumns(st).forEach(c => cols.add(c)))
+  scope.querySelectorAll<HTMLElement>('.pl-steps > .card').forEach(st => {
+    // A snapshot's columns come from the chain itself (and resolving one leads back here).
+    if (st.dataset['type'] === 'merge') {
+      const known = new Set([...cols].map(c => c.toLowerCase()))
+      mergedColumns(scope, st, true).filter(c => !known.has(c.name.toLowerCase())).forEach(c => cols.add(c.name))
+    }
+    stepOutputColumns(st).forEach(c => cols.add(c))
+  })
   return cols
 }
 
@@ -421,15 +444,18 @@ export function collectAvailableColumnDetailsScoped(scope: Element): AvailableCo
     if (baseCol) return { name: col, type: baseCol.type || '', origin: 'base' }
 
     let origin = 'step'
+    let type = ''
     for (let i = 0; i < steps.length; i++) {
       const stepCard = steps[i] as HTMLElement
       const stepType = stepCard.dataset['type'] || ''
-      if (stepOutputColumns(stepCard).includes(col)) {
+      const added = stepType === 'merge' ? mergedColumns(scope, stepCard, true).find(c => c.name === col) : undefined
+      if (added || stepOutputColumns(stepCard).includes(col)) {
         origin = `step ${i + 1} (${stepType})`
+        type = added?.type ?? ''
         break
       }
     }
-    return { name: col, type: '', origin }
+    return { name: col, type, origin }
   })
 }
 

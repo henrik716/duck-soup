@@ -16,7 +16,7 @@ from typing import Callable
 import requests
 
 from ..config import Source
-from ..http_headers import request_headers
+from ..http_headers import http_get_with_retry, request_headers
 from . import settings
 from .formats import DOWNLOADED
 
@@ -305,7 +305,9 @@ def fetch_remote_file(
         try:
             # (connect, read) timeouts: the read timeout is per socket read, not the whole
             # body, so a slow-to-start export that then streams steadily still gets through.
-            with requests.get(uri, stream=True, headers=request_headers(headers), timeout=(30, 300)) as resp:
+            with http_get_with_retry(
+                uri, stream=True, headers=request_headers(headers), timeout=(30, 300), log=log,
+            ) as resp:
                 resp.raise_for_status()
                 resp_headers = getattr(resp, "headers", None) or {}
                 out = folder / remote_file_name(uri, fmt, resp_headers.get("Content-Disposition"))

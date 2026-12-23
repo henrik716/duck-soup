@@ -7,7 +7,7 @@
 
 Shot names: lineage overview map-preview preview-progress map-popup sources-tab mapping-tab output-layers
 step-gallery codelist-drawer expr-drawer steps-tab resized-panels flow-editor sql-tab yaml-tab
-step-preview run-logs run-history problems-tab.
+step-preview run-logs run-history problems-tab load-panel.
 
 It sets up a throwaway project from the packaged tutorial data, rewrites its config into the
 two-pipeline Pondsworth showcase the screenshots show (`showcase()`), starts the editor from
@@ -17,6 +17,9 @@ anywhere else every source shows "error"), and drives it with Playwright.
 It drives an installed browser (Edge by default), not Playwright's bundled Chromium: that one
 renders MapLibre with software WebGL so slowly that clicks take a minute or more and the
 capture times out. So no `playwright install` is needed.
+
+Everything in the shots is made up: ducks, and no path of the machine they're taken on. Where
+the editor shows a full path, answer with a made-up one (see `load_panel()`).
 
 Retake the shots whenever the UI they show changes. The top bar is in overview,
 resized-panels and flow-editor.
@@ -31,6 +34,8 @@ import subprocess
 import sys
 import tempfile
 import time
+import json
+import shutil
 import urllib.request
 from pathlib import Path
 
@@ -42,6 +47,17 @@ from duck_soup import tutorial
 
 OUT = Path(__file__).resolve().parent.parent / "docs" / "assets" / "screenshots"
 CRS = "EPSG:32631"
+
+# The pipeline folder of the load-panel shot, and the paths shown there instead of the real,
+# temporary ones.
+DUCK_COUNTS = {
+    "Breeding": ["DucklingCounts", "EggLaying", "NestBoxes"],
+    "Feeding": ["BreadCrumbSpots", "PondWeed", "SeedStations"],
+    "Migration": ["AutumnFlyway", "RestingPonds", "RingedDucks", "SpringArrivals"],
+    "Ponds": ["IceCover", "ReedBeds", "WaterQuality"],
+    "Waddling": ["DuckCrossings", "PuddleMap"],
+}
+SHOWN_ROOT = "C:/ponds"
 
 
 # --- the project ---------------------------------------------------------------------------
@@ -101,6 +117,16 @@ def showcase(project: Path) -> None:
     cfg = {"name": "pondsworth", "output": "output/pondsworth.gpkg",
            "pipelines": [duck_places, dry_park_land]}
     path.write_text(yaml.safe_dump(cfg, sort_keys=False, allow_unicode=True), encoding="utf-8")
+
+
+def duck_counts(project: Path) -> Path:
+    """A folder of pipelines in subfolders (copies of the showcase), next to pipelines/."""
+    folder = project / "duck-counts"
+    for sub, names in DUCK_COUNTS.items():
+        (folder / sub).mkdir(parents=True)
+        for name in names:
+            shutil.copy(project / "pipelines" / "pondsworth.yaml", folder / sub / f"{name}.yaml")
+    return folder.resolve()
 
 
 def free_port() -> int:
@@ -248,15 +274,52 @@ def palette(page, name):
     page.wait_for_timeout(300)
 
 
+def load_panel(url, b, theme, folder):
+    """The load button and its panel, on a folder of pipelines in subfolders."""
+    shown_project = f"{SHOWN_ROOT}/pondsworth"
+    page = b.new_page(viewport={"width": 1200, "height": 750}, device_scale_factor=2)
+
+    def rewrite(**paths):
+        def handle(route):
+            answer = route.fetch()
+            route.fulfill(response=answer, json={**answer.json(), **paths})
+        return handle
+
+    page.route("**/api/meta", rewrite(project=shown_project))
+    page.route("**/api/pipelines?*", rewrite(path=f"{SHOWN_ROOT}/duck-counts"))
+    real = folder.as_posix()
+    stored = {"ds-theme": theme, f"ducksoup.lastConfig:{real}": "Migration/RingedDucks",
+              f"ducksoup.pipelineFolder:{shown_project}": json.dumps({"current": real, "recent": [real]})}
+    page.add_init_script("".join(
+        f"localStorage.setItem({json.dumps(k)}, {json.dumps(v)});" for k, v in stored.items()))
+    page.goto(url)
+    ready(page)
+    page.click("#loadBtn")
+    page.wait_for_selector("#pipelinePicker .picker-row.is-current")
+    page.mouse.move(5, 740)
+    page.wait_for_timeout(500)
+    text = page.inner_text("#pipelinePicker")
+    assert SHOWN_ROOT in text and str(Path.home().name) not in text, text
+    btn, panel = page.locator("#loadBtn").bounding_box(), page.locator("#pipelinePicker").bounding_box()
+    top, left = btn["y"] - 10, panel["x"] - 12
+    page.screenshot(path=str(OUT / f"load-panel-{theme}.png"), clip={
+        "x": left, "y": top, "width": panel["width"] + 24, "height": panel["y"] + panel["height"] + 12 - top})
+    page.close()
+
+
 # --- the shots -----------------------------------------------------------------------------
 
-def capture(url: str, channel: str, only: set[str]) -> None:
+def capture(url: str, channel: str, only: set[str], folder: Path) -> None:
     def want(name):
         return not only or name in only
 
     with sync_playwright() as p:
         b = p.chromium.launch(channel=channel, headless=True)
         for theme in ("light", "dark"):
+            if want("load-panel"):
+                load_panel(url, b, theme, folder)
+                if only == {"load-panel"}:
+                    continue
             page = open_page(url, b, theme)
             count_sample(page)
             page.mouse.move(5, 740)  # no hover effects
@@ -440,10 +503,11 @@ def main() -> None:
         project = Path(tmp)
         tutorial.install(project)
         showcase(project)
+        folder = duck_counts(project)
         port = free_port()
         server = start_server(project, port)
         try:
-            capture(f"http://127.0.0.1:{port}/", args.browser, set(args.shots))
+            capture(f"http://127.0.0.1:{port}/", args.browser, set(args.shots), folder)
         finally:
             server.kill()
             server.wait()

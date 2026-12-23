@@ -8,6 +8,7 @@ import {
 } from '../schema'
 import { META } from '../state'
 import { showToast } from '../toast'
+import { splitList } from '../step-sources'
 import { attachCrsFormatCheck } from '../validation'
 import { openStepGalleryModal } from '../step-gallery'
 import { sourceCard, readSourceHeaders } from './source-card'
@@ -656,6 +657,10 @@ export function collectPipelineDef(card: HTMLElement): PipelineDef {
     if (mv && !mv.checked) s.make_valid = false
     const f2d = c.querySelector<HTMLInputElement>('[data-k="force_2d"]')
     if (f2d?.checked) s.force_2d = true
+    const flat = c.querySelector<HTMLInputElement>('[data-k="flatten_nested"]')
+    if (flat?.checked && s.format === 'geojson') s.flatten_nested = true
+    const opt = c.querySelector<HTMLInputElement>('[data-k="optional"]')
+    if (opt?.checked) s.optional = true
     const headers = readSourceHeaders(c)
     if (headers) s.headers = headers
     return s as Source
@@ -667,6 +672,10 @@ export function collectPipelineDef(card: HTMLElement): PipelineDef {
     const buffer = val(c, 'buffer'); if (buffer) ds.buffer = parseFloat(buffer)
     const mv = c.querySelector<HTMLInputElement>('[data-k="make_valid"]')
     if (mv && !mv.checked) ds.make_valid = false
+    const drop = splitList(val(c, 'drop'))
+    if (drop.length) ds.drop = drop
+    const cols = (c as HTMLElement & { _columns?: DerivedSource['columns'] })._columns
+    if (cols?.length) ds.columns = cols
     return ds as DerivedSource
   }).filter(ds => ds.id && ds.from)
 
@@ -677,8 +686,15 @@ export function collectPipelineDef(card: HTMLElement): PipelineDef {
     const st: Record<string, unknown> = { type: t }
     const branchVal = val(c, 'branch')
     if (branchVal) st['branch'] = branchVal
-    if (['spatial_join', 'attribute_join', 'nearest_neighbor', 'clip', 'erase', 'intersect_overlay', 'line_overlay', 'merge'].includes(t)) {
+    if (['spatial_join', 'attribute_join', 'nearest_neighbor', 'clip', 'erase', 'intersect_overlay', 'line_overlay'].includes(t)) {
       st['source'] = val(c, 'source')
+    }
+    if (t === 'merge') {
+      const multi = splitList(val(c, 'sources'))
+      if (multi.length) st['sources'] = multi
+      else st['source'] = val(c, 'source')
+      const sf = val(c, 'source_field')
+      if (sf) st['source_field'] = sf
     }
     if (['spatial_join', 'clip', 'erase'].includes(t)) {
       st['predicate'] = val(c, 'predicate') || 'intersects'

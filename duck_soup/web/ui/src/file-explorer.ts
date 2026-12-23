@@ -17,8 +17,10 @@ import type { FileEntry, FilePlace, FilesResponse } from './types'
 // and a footer filename box. Single click selects, double click / Enter opens or picks.
 
 export interface FileExplorerOptions {
-  // 'save' lets the user type a filename that doesn't exist yet (pipeline output).
-  mode?: 'open' | 'save'
+  // 'save' lets the user type a filename that doesn't exist yet (pipeline output). 'folder'
+  // picks a folder: the selected one, else the one being shown. Files with `exts` are listed
+  // to recognise it by, but can't be picked.
+  mode?: 'open' | 'save' | 'folder'
   // Extensions (no dot) shown under the "data files" filter; folders always show.
   exts?: string[]
   title?: string
@@ -140,7 +142,9 @@ export function openFileExplorer(input: HTMLInputElement, options: FileExplorerO
   clearSearch()
 
   qs('#fxTitle')!.textContent = opts.title
-  qs('#fxChoose')!.textContent = opts.mode === 'save' ? 'save here' : 'select'
+  const folderMode = opts.mode === 'folder'
+  qs('#fxChoose')!.textContent = opts.mode === 'save' ? 'save here' : folderMode ? 'choose folder' : 'select'
+  qs('#fxFileLabel')!.textContent = folderMode ? 'folder' : 'file'
   const filter = qs<HTMLSelectElement>('#fxFilter')!
   const extList = opts.exts.map(x => '.' + x).join(', ')
   filter.options[0].text = opts.exts.length <= 3 ? `${extList} files` : 'data files'
@@ -148,7 +152,8 @@ export function openFileExplorer(input: HTMLInputElement, options: FileExplorerO
   filter.value = 'data'
   const nameInp = qs<HTMLInputElement>('#fxFileName')!
   nameInp.value = ''
-  nameInp.placeholder = opts.mode === 'save' ? 'output.gpkg' : 'pick a file, or paste a path'
+  // Paths inside the project folder are shown relative to it, so its own is empty.
+  nameInp.placeholder = opts.mode === 'save' ? 'output.gpkg' : folderMode ? 'the project folder' : 'pick a file, or paste a path'
 
   const modal = qs<HTMLElement>('#fileModal')!
   modal.classList.add('show')
@@ -159,7 +164,9 @@ export function openFileExplorer(input: HTMLInputElement, options: FileExplorerO
   // Start where the field already points (preselecting the file), else where the user was last.
   const value = input.value.trim()
   const looksLocal = value && !/^[a-z][a-z0-9+.-]*:\/\//i.test(value) && !/^(WFS|PG):/i.test(value)
-  if (looksLocal) {
+  if (folderMode) {
+    void navigate(value, { fallback: '' })
+  } else if (looksLocal) {
     const { dir, name } = splitPath(value)
     nameInp.value = opts.mode === 'save' ? name : ''
     void navigate(dir, { preselect: name, fallback: readLastDir() ?? '' })
@@ -182,7 +189,7 @@ function choose(path: string): void {
     target.value = path
     target.dispatchEvent(new Event('input', { bubbles: true }))
   }
-  if (current) writeLastDir(current.current)
+  if (current && opts.mode !== 'folder') writeLastDir(current.current)
   closeFileExplorer()
 }
 
@@ -203,6 +210,7 @@ async function navigate(
       if (history[historyIdx] !== data.current) { history.push(data.current); historyIdx = history.length - 1 }
     }
     selected = preselect ? data.entries.find(e => e.name === preselect) ?? null : null
+    if (opts.mode === 'folder') qs<HTMLInputElement>('#fxFileName')!.value = data.current
     renderCrumbs()
     renderList()
     updateNavButtons()
@@ -470,6 +478,10 @@ function renderStatus(): void {
 function select(e: FileEntry | null, focus = true): void {
   selected = e
   syncSelection(focus)
+  if (opts.mode === 'folder') {
+    qs<HTMLInputElement>('#fxFileName')!.value = e && isFolder(e) ? e.path : current?.current ?? ''
+    return
+  }
   if (e && !isFolder(e)) {
     // Save mode: the footer holds a bare name joined to the current folder; open mode
     // (and search hits, which may live elsewhere) hold the full path.
@@ -496,17 +508,19 @@ function scrollSelectedIntoView(): void {
 }
 
 function canChoose(): boolean {
+  if (opts.mode === 'folder') return true
   if (selected && !isFolder(selected)) return true
   return !!qs<HTMLInputElement>('#fxFileName')?.value.trim()
 }
 
 function activate(e: FileEntry): void {
   if (isFolder(e)) void navigate(e.path)
-  else choose(e.path)
+  else if (opts.mode !== 'folder') choose(e.path)
 }
 
 function chooseFromFooter(): void {
   const typed = qs<HTMLInputElement>('#fxFileName')!.value.trim()
+  if (opts.mode === 'folder') { choose(typed || '.'); return }
   if (selected && isFolder(selected) && (!typed || opts.mode === 'open')) { activate(selected); return }
   if (!typed) { if (selected) activate(selected); return }
   const full = isAbsolute(typed) || typed.includes('/') || typed.includes('\\')

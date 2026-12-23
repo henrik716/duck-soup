@@ -9,7 +9,8 @@ import { resolveSchemaScoped, collectColumnsBeforeStep, aggregateColumnStates } 
 import { attachLiveValidation, attachMembershipCheck, renderValidationMsg } from '../validation'
 import { exprField, exprValue } from '../expr-field'
 import { fieldPreviewConfig } from '../field-preview'
-import type { Step, SpatialJoin, AttributeJoin, NearestNeighbor, IntersectOverlay, LineOverlay, Dissolve, CombineLines, Simplify, EliminateSlivers, RemoveDuplicates, Attributes, ExprColumn, MapItem, Aggregate } from '../types'
+import { sourcesLabel, splitList } from '../step-sources'
+import type { Step, SpatialJoin, AttributeJoin, NearestNeighbor, IntersectOverlay, LineOverlay, Dissolve, CombineLines, Simplify, EliminateSlivers, RemoveDuplicates, Attributes, Merge, ExprColumn, MapItem, Aggregate } from '../types'
 import { renderIcons } from '../icons'
 import { attachConditionBuilder } from '../condition-builder'
 import { howOptionsHtml } from './aggregate-row'
@@ -166,6 +167,12 @@ function buildStepBodyHtml(kind: Step['type'], st: Partial<Step>, sourceIds: str
     </div>
     ${kind === 'spatial_join' || kind === 'attribute_join' ? '<div class="expr-validation-msg" data-match-warning></div>' : ''}`
     if (kind === 'merge') {
+      const m = st as Partial<Merge>
+      const extraSources = m.sources?.length ? m.sources.join(', ') : ''
+      bodyHtml += `<div class="row" style="margin-top:8px">
+        <label class="field grow" title="Optional comma-separated list of source ids to merge in one flat UNION ALL BY NAME (leave single source above blank when set)">or multiple sources (comma-separated)<input data-k="sources" value="${esc(extraSources)}" placeholder="src_b, src_c, src_d"></label>
+        <label class="field grow" title="Optional column recording which source id each row came from">source tag column (optional)<input data-k="source_field" value="${esc(m.source_field ?? '')}" placeholder="_source"></label>
+      </div>`
       bodyHtml += `<p class="hint" style="margin-top:8px">${STEP_HINTS['merge']}</p>`
     }
   }
@@ -920,7 +927,8 @@ function wireStepTitle(c: HTMLElement, kind: Step['type']): void {
   const titleEl = c.querySelector<HTMLElement>('.item-title')!
   const updateTitle = () => {
     const srcEl = c.querySelector<HTMLSelectElement | HTMLInputElement>('[data-k="source"]')
-    const srcVal = srcEl ? srcEl.value.trim() : ''
+    const several = splitList(c.querySelector<HTMLInputElement>('[data-k="sources"]')?.value ?? '')
+    const srcVal = several.length ? sourcesLabel(several) : srcEl ? srcEl.value.trim() : ''
     let text: string
     if (srcVal) {
       text = `→ ${srcVal}`
@@ -973,6 +981,7 @@ function wireStepTitle(c: HTMLElement, kind: Step['type']): void {
   }
   c.querySelector('[data-k="source"]')?.addEventListener('change', updateTitle)
   c.querySelector('[data-k="source"]')?.addEventListener('input', updateTitle)
+  c.querySelector('[data-k="sources"]')?.addEventListener('input', updateTitle)
   c.querySelector('[data-k="distance"]')?.addEventListener('input', updateTitle)
   c.querySelector('[data-k="where"]')?.addEventListener('input', updateTitle)
   c.querySelector('[data-k="url"]')?.addEventListener('input', updateTitle)

@@ -7,6 +7,7 @@ self-contained.
 from __future__ import annotations
 
 import threading
+import unicodedata
 import weakref
 
 import duckdb
@@ -61,19 +62,30 @@ def _to_geohash(lon: float | None, lat: float | None) -> str | None:
     return "".join(chars)
 
 
+def _initcap(value: str | None) -> str | None:
+    if value is None:
+        return None
+    # A word starts after anything but a letter or digit (Nord-Fron, Bodø (By)), except an
+    # apostrophe (Kari's) or a combining accent (an Å written as A + ring).
+    out: list[str] = []
+    start = True
+    for ch in value:
+        out.append(ch.upper() if start else ch.lower())
+        start = not (ch.isalnum() or ch in "'’" or unicodedata.combining(ch))
+    return "".join(out)
+
+
 def register_udfs(con) -> None:
     """Register UDFs on a DuckDB connection (idempotent)."""
-    try:
-        con.create_function(
-            "to_mgrs", _to_mgrs, ["DOUBLE", "DOUBLE"], "VARCHAR",
-            null_handling="special",
-        )
-        con.create_function(
-            "to_geohash", _to_geohash, ["DOUBLE", "DOUBLE"], "VARCHAR",
-            null_handling="special",
-        )
-    except (duckdb.CatalogException, duckdb.NotImplementedException):
-        pass  # already registered on this connection
+    for name, fn, args, ret in (
+        ("to_mgrs", _to_mgrs, ["DOUBLE", "DOUBLE"], "VARCHAR"),
+        ("to_geohash", _to_geohash, ["DOUBLE", "DOUBLE"], "VARCHAR"),
+        ("initcap", _initcap, ["VARCHAR"], "VARCHAR"),
+    ):
+        try:
+            con.create_function(name, fn, args, ret, null_handling="special")
+        except (duckdb.CatalogException, duckdb.NotImplementedException):
+            pass  # already registered on this connection
 
 
 def load_extensions(con) -> None:

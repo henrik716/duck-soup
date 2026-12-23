@@ -76,6 +76,9 @@ on a branch. Hover the type to see what the step does. The header buttons are:
 The body depends on the step type:
 
 - **source**: which source, derived source or snapshot to join against or use as a mask.
+- **or multiple sources**, **source tag column**: for merge, several sources to add at once,
+  separated by commas (leave **source** empty), and an optional column saying which source each
+  row came from.
 - **predicate**: `intersects`, `contains` or `within` (spatial join, clip, erase).
 - **match**: `first` (one row per base feature), `all` (one row per match, spatial join
   only) or `summarize` (one row per base feature, with its matches combined). With `first`, a

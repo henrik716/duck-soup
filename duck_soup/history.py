@@ -39,6 +39,22 @@ def default_root() -> Path:
     return Path(env).resolve() if env else Path.cwd()
 
 
+def run_key(path: Path, pipelines_dir: Path) -> tuple[str, str | None]:
+    """What the runs of the pipeline file `path` are recorded under: `(name, file)`.
+
+    A project's own pipeline: its name below `pipelines_dir` ('Birds/Mallards'). One from
+    elsewhere: the file's name, plus its full path, which keeps it apart from another pipeline
+    with that name (see list_runs)."""
+    path, pipelines_dir = Path(path).resolve(), Path(pipelines_dir).resolve()
+    if path.is_relative_to(pipelines_dir):
+        return path.relative_to(pipelines_dir).with_suffix("").as_posix(), None
+    return path.stem, path.as_posix()
+
+
+def is_run_id(text: str) -> bool:
+    return bool(_RUN_ID_RE.match(text))
+
+
 def config_dir(root: Path, name: str) -> Path:
     """`<root>/runs/<name>/`, with `name` reduced to characters safe in a folder name."""
     safe = _UNSAFE_RE.sub("_", name).strip("._") or "config"
@@ -63,11 +79,14 @@ def record_run(
     layers: list[dict] | None = None,
     log: list[str] | None = None,
     yaml_text: str = "",
+    file: str | None = None,
 ) -> Path | None:
-    """Write one run's record; returns its path, or None (with a warning) if it couldn't."""
+    """Write one run's record; returns its path, or None (with a warning) if it couldn't.
+    `name` and `file` as run_key gives them."""
     record = {
         "id": started.astimezone(timezone.utc).strftime("%Y%m%d-%H%M%S-%f"),
         "config": name,
+        "file": file,
         "trigger": trigger,
         "started_at": started.astimezone(timezone.utc).isoformat(),
         "finished_at": finished.astimezone(timezone.utc).isoformat(),
@@ -105,15 +124,29 @@ def _prune(folder: Path) -> None:
         old.unlink(missing_ok=True)
 
 
-def list_runs(root: Path, name: str, limit: int = 50) -> list[dict]:
-    """Summaries of a config's newest runs, newest first. Unreadable files are skipped."""
+def _is_run_of(record: dict, file: str | None) -> bool:
+    """Whether a record kept under a config's name is a run of the config at `file` (None: the
+    project's own one). The project's own also gets the command line's runs of a file elsewhere:
+    a scheduled job may run a deployed copy of it."""
+    ran = record.get("file")
+    if file:
+        return bool(ran) and os.path.normcase(ran) == os.path.normcase(file)
+    return not ran or record.get("trigger") == "cli"
+
+
+def list_runs(root: Path, name: str, limit: int = 50, file: str | None = None) -> list[dict]:
+    """Summaries of a config's newest runs, newest first. Unreadable files are skipped.
+    `name` and `file` as run_key gives them."""
     runs = []
-    for path in _run_files(config_dir(root, name))[:limit]:
+    for path in _run_files(config_dir(root, name)):
+        if len(runs) >= limit:
+            break
         try:
             record = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        runs.append({k: record.get(k) for k in _SUMMARY_KEYS})
+        if _is_run_of(record, file):
+            runs.append({k: record.get(k) for k in _SUMMARY_KEYS})
     return runs
 
 

@@ -1,4 +1,5 @@
 import { collectPipelineDef } from './cards/pipeline-card'
+import { sharedCodelists } from './state'
 import type { Config, MapItem, Step } from './types'
 
 /**
@@ -25,6 +26,7 @@ export function fieldPreviewConfig(el: Element, mapping: MapItem[], ownStep?: St
   return {
     name: 'field_preview',
     output: 'preview.gpkg',
+    ...sharedCodelists(),
     pipelines: [{
       ...pdef,
       steps,

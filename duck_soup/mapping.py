@@ -5,7 +5,7 @@ becomes one `<expr> AS "<to>"` column of the SELECT written for a layer (final_s
 """
 from __future__ import annotations
 
-from .config import CodeCase, CodeList, MapItem, OutputLayer
+from .config import CodeCase, CodeList, CodeListDef, MapItem, OutputLayer
 from .sql_util import quote_ident as _ident, quote_literal as _lit, st_transform
 
 # The SQL of each `func`, over the columns final_select provides: `geom` (working CRS),
@@ -74,7 +74,7 @@ def with_geo_helpers(source: str, working_crs: str) -> str:
         )"""
 
 
-def map_expr(item: MapItem) -> str:
+def map_expr(item: MapItem, codelists: dict[str, CodeListDef] | None = None) -> str:
     if item.from_ is not None:
         expr = _ident(item.from_)
     elif item.const is not None:
@@ -87,7 +87,7 @@ def map_expr(item: MapItem) -> str:
     elif item.func is not None:
         expr = FUNC_SQL[item.func]
     elif item.codelist is not None:
-        expr = codelist_expr(item.codelist)
+        expr = codelist_expr(item.codelist, codelists=codelists)
     else:  # pragma: no cover - validated upstream
         raise ValueError(f"mapping '{item.to}' has no source")
     if item.cast:
@@ -128,8 +128,25 @@ def cast_expr(expr: str, cast_type: str) -> str:
     return f"TRY_CAST({expr} AS {cast_type})"
 
 
-def codelist_expr(cl: CodeList) -> str:
-    col = _ident(cl.source)
+def _resolve_codelist(cl: CodeList, codelists: dict[str, CodeListDef] | None) -> CodeList:
+    if not cl.ref:
+        return cl
+    if not codelists or cl.ref not in codelists:
+        raise ValueError(f"unknown shared codelist '{cl.ref}'")
+    defn = codelists[cl.ref]
+    return CodeList(
+        source=cl.source,
+        case_insensitive=defn.case_insensitive,
+        cases=defn.cases,
+        default=cl.default if cl.default is not None else defn.default,
+        file=defn.file,
+        file_match_col=defn.file_match_col,
+        file_value_col=defn.file_value_col,
+        delimiter=cl.delimiter if cl.delimiter is not None else defn.delimiter,
+    )
+
+
+def _single_codelist_expr(col: str, cl: CodeList) -> str:
     if cl.cases:
         arms = " ".join(
             f"WHEN {case_condition(col, c, cl.case_insensitive)} "
@@ -152,6 +169,41 @@ def codelist_expr(cl: CodeList) -> str:
     if cl.default is not None:
         return f"COALESCE({sub}, {_lit(cl.default)})"
     return sub
+
+
+def codelist_expr(cl: CodeList, codelists: dict[str, CodeListDef] | None = None) -> str:
+    cl = _resolve_codelist(cl, codelists)
+    col = _ident(cl.source)
+    if not cl.delimiter:
+        return _single_codelist_expr(col, cl)
+
+    # Multi-value cell: split on `delimiter`, trim and translate each token, rejoin.
+    delim_lit = _lit(cl.delimiter)
+    blank_case = next((c for c in cl.cases if c.is_blank), None)
+    if blank_case is not None:
+        blank_val = _lit(blank_case.value)
+    elif cl.default is not None:
+        blank_val = _lit(cl.default)
+    else:
+        blank_val = "NULL"
+
+    if cl.cases:
+        per_tok = _single_codelist_expr("trim(__tok)", cl)
+        joined = (
+            f"array_to_string("
+            f"list_transform(string_split(CAST({col} AS VARCHAR), {delim_lit}), lambda __tok: {per_tok}), "
+            f"{delim_lit})"
+        )
+    else:
+        # A lambda can't hold the lookup's subquery, so the tokens become rows here, numbered
+        # to join them again in their own order (string_agg has none by itself).
+        per_tok = _single_codelist_expr("trim(_t.__tok)", cl)
+        tokens = f"string_split(CAST({col} AS VARCHAR), {delim_lit})"
+        joined = (
+            f"(SELECT string_agg({per_tok}, {delim_lit} ORDER BY _t.__pos) "
+            f"FROM (SELECT unnest({tokens}) AS __tok, generate_subscripts({tokens}, 1) AS __pos) AS _t)"
+        )
+    return f"CASE WHEN {col} IS NULL OR trim(CAST({col} AS VARCHAR)) = '' THEN {blank_val} ELSE {joined} END"
 
 
 def case_condition(col: str, c: CodeCase, case_insensitive: bool) -> str:
@@ -185,13 +237,14 @@ def final_select(
     working_crs: str,
     has_geom: bool,
     base: str,
+    codelists: dict[str, CodeListDef] | None = None,
 ) -> str:
     """The SELECT written for `layer` from the view `prev`: `mapping`'s columns (every
     column as-is when it's empty), the layer's `filter`, and `geom` in the layer's CRS.
     `base` names the base source in the error for a geometry func without geometry."""
     check_geometry_funcs(mapping, has_geom, base)
 
-    exprs = [map_expr(m) for m in mapping]
+    exprs = [map_expr(m, codelists=codelists) for m in mapping]
     source = f"(SELECT * FROM {_ident(prev)} WHERE {layer.filter})" if layer.filter else _ident(prev)
 
     if not has_geom:

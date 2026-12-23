@@ -8,6 +8,7 @@ import { STEP_GALLERY } from './step-gallery'
 import { addStepAt, getSourceIcon, type StepTarget } from './lineage'
 import { openInFlowEditor } from './flow-editor'
 import { FUNC_DESCRIPTIONS } from './cards/map-row'
+import { chooseFolder } from './pipeline-picker'
 import type { SearchableStep } from './gallery-search'
 import type { MapItem, Source, Step } from './types'
 
@@ -181,6 +182,12 @@ export function paletteEntries(target: StepTarget): PaletteEntry[] {
   action('run', 'play', 'Run', 'Run the whole config and write the output file (Ctrl+Enter).', ['execute', 'go', 'write'], '#runBtn')
   action('validate', 'check-square', 'Validate', 'Check the config now (Ctrl+Shift+V).', ['check', 'problems'], '#validateBtn')
   action('save', 'save', 'Save', 'Save the config (Ctrl+S).', ['store'], '#saveBtn')
+  action('open', 'folder-open', 'Open pipeline', 'Find a saved pipeline and open it.', ['load', 'config', 'file'], '#loadBtn')
+  entries.push({
+    id: 'action:folder', kind: 'action', icon: 'folder', type: '',
+    name: 'Change pipeline folder', desc: 'Open the pipelines of another folder.',
+    aliases: ['open folder', 'load', 'directory', 'switch'], run: chooseFolder,
+  })
   action('new', 'plus-circle', 'New config', 'Start an empty config.', ['blank', 'reset', 'clear'], '#newBtn')
   action('import', 'file-code', 'Import YAML', 'Paste a pipeline YAML to import it.', ['paste', 'yaml'], '#pasteYamlBtn')
   action('export', 'download', 'Export Python script', 'Export as a standalone script, runnable without the editor.', ['py', 'python', 'export'], '#exportScriptBtn')

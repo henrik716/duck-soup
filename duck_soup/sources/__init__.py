@@ -39,7 +39,7 @@ from .formats import (
     MAY_HAVE_CURVES,
     alias_geom,
 )
-from .gdal import _maybe_linearize, _read_expr_normalized, _st_read, list_gdal_layers
+from .gdal import _has_ogc_fid_collision, _maybe_linearize, _read_expr_normalized, _st_read, list_gdal_layers
 from .large_files import (
     _read_via_pyogrio,
     large_file_reader_note,
@@ -108,23 +108,44 @@ def read_expr(
     and transparently linearized first — see `_maybe_linearize` — and their geometry
     field is aliased to `geom` if it isn't already — see `_read_expr_normalized`.
 
-    `bbox` and `max_features` are only honored for `oapif` sources — see `fetch_oapif` — and
-    for files read via pyogrio instead of ST_Read — see `_read_via_pyogrio`.
-    `sample` is honored by `oapif`, `arcgis_rest` and the pyogrio path.
+    `bbox` and `max_features` are honored for `oapif`, `arcgis_rest`, and files read via
+    pyogrio; `max_features` is also forwarded to `wfs` (COUNT / MAXFEATURES), but not along
+    with a `bbox`: that isn't sent to the server, so the first N features of the whole
+    dataset could all lie outside it. `sample` is honored by `oapif`, `arcgis_rest`, and the
+    pyogrio path.
     """
     fmt = src.format
 
     if fmt == "arcgis_rest":
-        path = fetch_arcgis_rest(src, workdir, sample=sample)
+        path = fetch_arcgis_rest(
+            src, workdir, bbox=bbox, sample=sample, max_features=max_features, log=log,
+        )
+        if con is not None and _has_ogc_fid_collision(con, path, None):
+            return _read_via_pyogrio(
+                con, path, None, src.id, None, None, log,
+                reason="source declares an 'ogc_fid' field, read via pyogrio to avoid ST_Read collision",
+            )
         return _st_read(path)
 
     if fmt == "oapif":
-        path = fetch_oapif(src, workdir, bbox=bbox, sample=sample, max_features=max_features)
+        path = fetch_oapif(
+            src, workdir, bbox=bbox, sample=sample, max_features=max_features, log=log,
+        )
+        if con is not None and _has_ogc_fid_collision(con, path, None):
+            return _read_via_pyogrio(
+                con, path, None, src.id, None, None, log,
+                reason="source declares an 'ogc_fid' field, read via pyogrio to avoid ST_Read collision",
+            )
         return _st_read(path)
 
     if fmt == "wfs":
-        path = fetch_wfs(src, workdir)
+        path = fetch_wfs(src, workdir, max_features=None if bbox else max_features, log=log)
         uri, layer = _maybe_linearize(path, None, workdir, src.id, con, log)
+        if con is not None and _has_ogc_fid_collision(con, uri, layer):
+            return _read_via_pyogrio(
+                con, uri, layer, src.id, None, None, log,
+                reason="source declares an 'ogc_fid' field, read via pyogrio to avoid ST_Read collision",
+            )
         return _read_expr_normalized(uri, layer, con)
 
     if fmt == "parquet":
@@ -186,10 +207,20 @@ def read_expr(
             uri = resolve_archive(uri, fmt, src.member, layer, log, progress_key=src.uri)
         if fmt in MAY_HAVE_CURVES:
             uri, layer = _maybe_linearize(uri, layer, workdir, src.id, con, log)
-        if con is not None and fmt in GDAL_VECTOR and needs_pyogrio_reader(uri):
+        if con is not None and fmt in GDAL_VECTOR and (
+            needs_pyogrio_reader(uri) or _has_ogc_fid_collision(con, uri, layer)
+        ):
             limit = settings.PYOGRIO_SAMPLE_ROWS if sample and max_features is None else max_features
-            return _read_via_pyogrio(con, uri, layer, src.id, bbox, limit, log)
+            reason = None if needs_pyogrio_reader(uri) else (
+                "source declares an 'ogc_fid' field, read via pyogrio to avoid ST_Read collision"
+            )
+            open_opts = {"FLATTEN_NESTED_ATTRIBUTES": "YES"} if src.flatten_nested else None
+            return _read_via_pyogrio(
+                con, uri, layer, src.id, bbox, limit, log, reason=reason, open_options=open_opts,
+            )
         extra = _tabular_open_extra(src)
+        if src.flatten_nested:
+            extra = "open_options=['FLATTEN_NESTED_ATTRIBUTES=YES']"
         base = None
         if con is not None and fmt in GDAL_TABULAR:
             base = _tabular_parquet_cache(con, uri, layer, extra, log, progress_key=src.uri)

@@ -16,6 +16,7 @@ import pytest
 import duck_soup.sources as sources_mod
 from duck_soup.config import Source
 from duck_soup.derive import init_duckdb
+from duck_soup.http_headers import http_get_with_retry
 from duck_soup.sources import fetch_arcgis_rest, fetch_oapif, fetch_wfs, read_expr
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -344,13 +345,15 @@ def test_read_expr_postgres_schema_qualified_layer_matches_unqualified(postgres_
 
 
 @pytest.fixture(autouse=True)
-def _clear_oapif_fetch_cache():
-    # fetch_oapif's short-lived cache (_OAPIF_FETCH_CACHE) is a module-level global keyed by
+def _clear_fetch_caches():
+    # The short-lived cache of fetch_oapif (and fetch_arcgis_rest's, just like it) is a module-level global keyed by
     # (uri, layer, bbox, page_size) — several tests here share the same fake uri/layer/page_size
     # and would otherwise leak cached results (and skipped HTTP calls) across each other.
     sources_mod.services._OAPIF_FETCH_CACHE.clear()
+    sources_mod.services._ARCGIS_FETCH_CACHE.clear()
     yield
     sources_mod.services._OAPIF_FETCH_CACHE.clear()
+    sources_mod.services._ARCGIS_FETCH_CACHE.clear()
 
 
 class _FakeResponse:
@@ -1336,3 +1339,215 @@ def test_with_user_agent_keeps_one_the_headers_already_name():
     assert with_user_agent() == {"User-Agent": USER_AGENT}
     assert with_user_agent({"Accept": "x"}) == {"Accept": "x", "User-Agent": USER_AGENT}
     assert with_user_agent({"user-agent": "mine"}) == {"user-agent": "mine"}
+
+
+def test_fetch_wfs_forwards_count_and_maxfeatures(tmp_path: Path, monkeypatch):
+    seen_urls: list[str] = []
+
+    class _Resp:
+        status_code = 200
+        content = b"<wfs:FeatureCollection/>"
+
+    def fake_get(url, **kw):
+        seen_urls.append(url)
+        return _Resp()
+
+    monkeypatch.setattr("requests.get", fake_get)
+    src = Source(id="s", format="wfs", uri="https://host/wfs", layer="app:Pts", crs="EPSG:25833")
+    fetch_wfs(src, tmp_path, max_features=15)
+    assert "COUNT=15" in seen_urls[0]
+
+    src_11 = Source(id="s11", format="wfs", uri="https://host/wfs?VERSION=1.1.0", layer="Pts")
+    fetch_wfs(src_11, tmp_path, max_features=7)
+    assert "MAXFEATURES=7" in seen_urls[1]
+
+
+def test_fetch_arcgis_rest_honors_max_features_and_bbox(tmp_path: Path, monkeypatch):
+    sources_mod.services._ARCGIS_FETCH_CACHE.clear()
+    calls: list[dict] = []
+
+    class _Resp:
+        status_code = 200
+
+        def __init__(self, features):
+            self._features = features
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"type": "FeatureCollection", "features": self._features, "exceededTransferLimit": True}
+
+    def fake_get(url, **kw):
+        p = dict(kw.get("params") or {})
+        calls.append(p)
+        n = p["resultRecordCount"]
+        off = p["resultOffset"]
+        feats = [{"type": "Feature", "properties": {"id": off + i}, "geometry": None} for i in range(n)]
+        return _Resp(feats)
+
+    monkeypatch.setattr("requests.get", fake_get)
+    src = Source(id="a", format="arcgis_rest", uri="https://host/MapServer", layer="0", page_size=100)
+    out = fetch_arcgis_rest(src, tmp_path, bbox=(10.0, 59.0, 11.0, 60.0), max_features=12)
+    data = json.loads(Path(out).read_text(encoding="utf-8"))
+    assert len(calls) == 1
+    assert calls[0]["resultRecordCount"] == 12
+    assert calls[0]["geometry"] == "10.0,59.0,11.0,60.0"
+    assert len(data["features"]) == 12
+
+
+def test_fetch_oapif_caps_limit_to_max_features(tmp_path: Path, monkeypatch):
+    sources_mod.services._OAPIF_FETCH_CACHE.clear()
+    seen_params: list[dict | None] = []
+
+    class _Resp:
+        status_code = 200
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {"id": 1}, "geometry": None}], "links": []}
+
+    class _Sess:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def get(self, url, **kw):
+            seen_params.append(kw.get("params"))
+            return _Resp()
+
+    monkeypatch.setattr("requests.Session", _Sess)
+    src = Source(id="o", format="oapif", uri="https://host/api", layer="items", page_size=2000)
+    fetch_oapif(src, tmp_path, max_features=15)
+    assert seen_params[0]["limit"] == 15
+
+
+def test_http_get_with_retry_recovers_from_502(monkeypatch):
+    monkeypatch.setattr("time.sleep", lambda _s: None)
+    attempts = {"n": 0}
+
+    class _Resp:
+        def __init__(self, status_code):
+            self.status_code = status_code
+            self.headers = {}
+            self.closed = False
+
+        def close(self):
+            self.closed = True
+
+    def fake_get(url, **kw):
+        attempts["n"] += 1
+        return _Resp(502 if attempts["n"] < 3 else 200)
+
+    monkeypatch.setattr("requests.get", fake_get)
+    resp = http_get_with_retry("https://overpass-api.de/api/interpreter", retries=3, backoff=0.01)
+    assert resp.status_code == 200
+    assert attempts["n"] == 3
+
+
+def _write_features(path: Path, features: list[dict]) -> str:
+    fc = {"type": "FeatureCollection", "features": features}
+    path.write_text(json.dumps(fc), encoding="utf-8")
+    return str(path).replace("\\", "/")
+
+
+def _pt_feature(lon: float, lat: float, props: dict, fid=None) -> dict:
+    f = {
+        "type": "Feature",
+        "properties": props,
+        "geometry": {"type": "Point", "coordinates": [lon, lat]},
+    }
+    if fid is not None:
+        f["id"] = fid
+    return f
+
+
+def test_read_expr_handles_duplicate_ogc_fid_property(tmp_path: Path):
+    uri = _write_features(
+        tmp_path / "dup_fid.geojson",
+        [_pt_feature(10.75, 59.91, {"ogc_fid": 42, "name": "Halden"}, fid=0)],
+    )
+    con = duckdb.connect()
+    try:
+        con.execute("INSTALL spatial; LOAD spatial;")
+        src = Source(id="tett", format="geojson", uri=uri, crs="EPSG:4326")
+        expr = read_expr(src, tmp_path, con=con)
+        rows = con.execute(f"SELECT ogc_fid, name FROM {expr}").fetchall()
+        assert rows == [(42, "Halden")]
+    finally:
+        con.close()
+
+
+def test_wfs_preview_of_the_map_view_isnt_capped_before_the_view_is_applied(tmp_path: Path, monkeypatch):
+    # The bbox isn't sent to a WFS server, so the first N features of the whole dataset could
+    # all lie outside the view: a capped request would then show an empty map.
+    urls = _record_wfs_gets(monkeypatch, [_FakeWfsResponse(b"<wfs:FeatureCollection/>")] * 2)
+    src = Source(id="s", format="wfs", uri="https://host/wfs", layer="app:Pts", crs="EPSG:25833")
+    read_expr(src, tmp_path, bbox=(18.0, 69.0, 20.0, 70.0), max_features=100)
+    read_expr(src, tmp_path, max_features=100)
+    assert "COUNT=" not in urls[0]
+    assert "COUNT=100" in urls[1]
+
+
+def _arcgis_server(monkeypatch, total: int, cap: int, flag: str | None = "top"):
+    """An ArcGIS layer of `total` features that sends at most `cap` at a time and says there
+    are more at the top level, under `properties`, or (None) not at all."""
+    calls: list[tuple[int, int]] = []
+
+    def get(url, params=None, **kw):
+        offset, count = params["resultOffset"], min(params["resultRecordCount"], cap)
+        calls.append((offset, params["resultRecordCount"]))
+        end = min(offset + count, total)
+        payload = {"type": "FeatureCollection", "features": [
+            {"type": "Feature", "properties": {"nr": i}, "geometry": None} for i in range(offset, end)
+        ]}
+        if end < total and flag:
+            holder = payload if flag == "top" else payload.setdefault("properties", {})
+            holder["exceededTransferLimit"] = True
+        return _FakeResponse(payload)
+
+    monkeypatch.setattr("requests.get", get)
+    return calls
+
+
+def _numbers(path: str) -> list[int]:
+    return [f["properties"]["nr"] for f in json.loads(Path(path).read_text(encoding="utf-8"))["features"]]
+
+
+@pytest.mark.parametrize("flag", ["top", "properties"])
+def test_fetch_arcgis_rest_reads_past_the_servers_own_page_limit(tmp_path: Path, monkeypatch, flag):
+    # The server's maxRecordCount (3) is below page_size (5): a page shorter than asked for
+    # isn't the last one when the server says there's more.
+    calls = _arcgis_server(monkeypatch, total=8, cap=3, flag=flag)
+    src = Source(id="a", format="arcgis_rest", uri="https://host/MapServer", layer="0", page_size=5)
+    assert _numbers(fetch_arcgis_rest(src, tmp_path)) == list(range(8))
+    assert [offset for offset, _ in calls] == [0, 3, 6]
+
+
+def test_fetch_arcgis_rest_max_features_across_the_servers_page_limit(tmp_path: Path, monkeypatch):
+    calls = _arcgis_server(monkeypatch, total=20, cap=3)
+    src = Source(id="a", format="arcgis_rest", uri="https://host/MapServer", layer="0", page_size=5)
+    assert _numbers(fetch_arcgis_rest(src, tmp_path, max_features=7)) == list(range(7))
+    assert calls == [(0, 5), (3, 4), (6, 1)]
+    # Those 7 aren't the whole layer, so a full read right after doesn't take them from the cache.
+    assert _numbers(fetch_arcgis_rest(src, tmp_path)) == list(range(20))
+
+
+def test_fetch_arcgis_rest_error_payload_is_an_error_not_the_last_page(tmp_path: Path, monkeypatch):
+    # ArcGIS sends errors with HTTP 200.
+    pages = [
+        {"features": [{"type": "Feature", "properties": {"nr": 1}, "geometry": None}], "exceededTransferLimit": True},
+        {"error": {"code": 500, "message": "Error performing query operation", "details": ["timed out"]}},
+    ]
+    monkeypatch.setattr("requests.get", lambda *a, **kw: _FakeResponse(pages.pop(0)))
+    src = Source(id="a", format="arcgis_rest", uri="https://host/MapServer", layer="0", page_size=1)
+    with pytest.raises(RuntimeError, match=r"after 1 features: Error performing query operation; timed out \(code 500\)"):
+        fetch_arcgis_rest(src, tmp_path)
+
+
+def test_fetch_arcgis_rest_stops_when_the_server_ignores_the_offset(tmp_path: Path, monkeypatch):
+    page = {"features": [{"type": "Feature", "properties": {"nr": 1}, "geometry": None}], "exceededTransferLimit": True}
+    monkeypatch.setattr("requests.get", lambda *a, **kw: _FakeResponse(json.loads(json.dumps(page))))
+    src = Source(id="a", format="arcgis_rest", uri="https://host/MapServer", layer="0", page_size=1)
+    with pytest.raises(RuntimeError, match="same 1 features again"):
+        fetch_arcgis_rest(src, tmp_path)

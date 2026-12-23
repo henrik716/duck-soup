@@ -196,7 +196,8 @@ geocoding addresses with an address-search API, say.
 ```yaml
 - type: http_lookup
   url: "https://api.example.com/geocode?q={address}&limit=1"
-  records: results            # dot path to the list of hits; the first hit is used
+  records: results            # dot path to the list of hits
+  match: first                # first (default) | all (emit one row per element in records)
   fields:                     # output_name: dot path inside the hit
     found_address: formatted_address
     lat: location.lat
@@ -212,7 +213,8 @@ geocoding addresses with an address-search API, say.
   `{name: SQL expression}`, URL-encoded, which reads better than a long template. For a
   reverse geocode, add `lat` and `lon` columns in an [`attributes`](#attributes) step first
   (`func: lat` / `func: lon`) and use `{lat}` and `{lon}` in the URL.
-- **The response.** Without `records`, the whole response is the hit. Paths take numbers
+- **The response.** Without `records`, the whole response is the hit. With `match: all`, a row
+  becomes one row per element of `records`; a row without any hit stays as one row. Paths take numbers
   for list items (`categories.0`). Values come out as text: cast them in a later
   [`attributes`](#attributes) step or the mapping (`CAST(lat AS DOUBLE)`). A row whose
   request failed, or whose response has no hit, gets NULL fields, or goes to the `rejects`
@@ -595,14 +597,22 @@ duplicate geometries and Delete duplicates by attribute.
 
 ## `merge`
 
-Appends another source's rows (`UNION ALL BY NAME`).
+Appends one or more sources' rows (`UNION ALL BY NAME`).
 
 ```yaml
 - type: merge
-  source: late_arrivals   # ducks that flew in after the census
+  source: late_arrivals   # or: sources: [late_a, late_b, late_c]
+  source_field: _source   # optional: column recording which source id each row came from
 ```
 
-Columns are matched by name. A column that exists on only one side is NULL on the other.
+Set either `source` (one id) or `sources` (a list merged in a single flat `UNION ALL BY NAME`).
+Columns are matched by name; a column present on only one side is NULL on the other.
+A source with `optional: true` is left out when its file isn't there, instead of failing.
+
+`source_field` holds the base source's id on the rows already in the chain, and each merged
+source's id on its own. It replaces a column of that name. Several merges can share one: a later
+merge leaves the earlier rows' values alone.
+
 Merged rows only pass through the steps **after** the merge.
 
 ## `snapshot`

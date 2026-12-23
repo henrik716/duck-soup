@@ -13,7 +13,7 @@ import pytest
 
 from duck_soup import http_lookup
 from duck_soup.config import Config, HttpLookup
-from duck_soup.engine import Engine, run_config
+from duck_soup.engine import Engine, preview_config_pipeline, run_config
 from duck_soup.sources import settings
 
 
@@ -269,3 +269,50 @@ def test_editor_test_request_shows_the_first_response(tmp_path, api):
     assert d["url"] == api.url + "/sok?sok=Storgata%201" and d["status"] == 200
     assert json.loads(d["body"])["adresser"][0]["adressetekst"] == "STORGATA 1"
     assert len(api.requests) == 1
+
+
+def test_http_lookup_match_all_fans_out_array(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(settings, "HTTP_CACHE_DIR", tmp_path / "http_cache")
+    seed = tmp_path / "tiles.csv"
+    seed.write_text("tile\nt1\nt2\n", encoding="utf-8")
+
+    class _Resp:
+        def __init__(self, status_code, body):
+            self.status_code = status_code
+            self.text = json.dumps(body)
+            self.headers = {}
+
+    def fake_get(url, **kw):
+        if "t1" in url:
+            return _Resp(200, {"items": [{"name": "Camp A", "lon": 10.0}, {"name": "Camp B", "lon": 10.5}]})
+        return _Resp(200, {"items": []})
+
+    monkeypatch.setattr("requests.get", fake_get)
+    cfg = Config.model_validate({
+        "name": "fanout",
+        "output": str(tmp_path / "out.gpkg"),
+        "pipelines": [{
+            "name": "p",
+            "sources": [{"id": "tiles", "format": "csv", "uri": str(seed).replace("\\", "/")}],
+            "base": "tiles",
+            "steps": [{
+                "type": "http_lookup",
+                "url": "https://api.example/camps?tile={tile}",
+                "records": "items",
+                "match": "all",
+                "fields": {"camp_name": "name", "camp_lon": "lon"},
+            }],
+            "mapping": [
+                {"to": "tile", "from": "tile"},
+                {"to": "camp_name", "from": "camp_name"},
+                {"to": "camp_lon", "from": "camp_lon"},
+            ],
+            "layers": [{"layer": "out", "crs": "EPSG:25833"}],
+        }],
+    })
+    rows = preview_config_pipeline(cfg)
+    assert sorted((r["tile"], r["camp_name"], r["camp_lon"]) for r in rows) == [
+        ("t1", "Camp A", "10.0"),
+        ("t1", "Camp B", "10.5"),
+        ("t2", None, None),
+    ]

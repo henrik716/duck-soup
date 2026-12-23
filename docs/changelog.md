@@ -7,6 +7,58 @@ loads or what it writes are listed under **Upgrading** at the top of each sectio
 To upgrade, see [Install](getting-started/install.md); `duck-soup --version` and the badge
 next to the editor's name show the version you're running.
 
+## 2.1 — 2026-12-23
+
+Merge many sources in one step, share codelists between pipelines, open any folder of pipelines
+in the editor, and faster previews of big web services.
+
+!!! warning "Upgrading"
+    - `arcgis_rest` reads the whole layer from a server whose own limit per request is lower than
+      `page_size` (often 1000, against 2000). Before, it stopped after the first request without
+      saying so, so a layer over that limit was cut short: **run such pipelines again**. An error
+      in the middle of the paging now fails the run too, instead of ending it early. (2.1.0)
+    - A preview reads only the first features (the **limit**) of an `arcgis_rest` or `wfs` base
+      source, as it already did for `oapif`. A step that filters them can leave few or none:
+      raise the limit, or count on all the data. Runs still read everything. (2.1.0)
+
+**Sources**
+
+- Previews of `arcgis_rest` and `wfs` sources ask the server only for the features they show,
+  and `arcgis_rest` only for those in the map view. (2.1.0)
+- Requests to `wfs`, `oapif`, `arcgis_rest` and remote files are tried up to 3 times after a
+  429, 502, 503 or 504 answer, or a lost connection. (2.1.0)
+- `flatten_nested` gives the nested objects in a GeoJSON file's properties columns of their own.
+  (2.1.0)
+- `optional` leaves out a local file that isn't there, for a source used in a merge step. (2.1.0)
+- A dataset with a column named `ogc_fid` no longer fails with a duplicate column. (2.1.0)
+- A derived source can add, change and drop columns (`columns`, `drop`). (2.1.0)
+
+**Steps**
+
+- [`merge`](reference/steps.md#merge) takes several `sources` at once, and `source_field` names a
+  column for the source each row came from. Previews of long chains of merges no longer run out
+  of memory. (2.1.0)
+- [`http_lookup`](reference/steps.md#http_lookup) with `match: all` gives one row per hit. (2.1.0)
+
+**Mapping**
+
+- [Shared codelists](reference/mapping.md#shared-codelists): define one under `codelists:` and use
+  it anywhere with `ref`. (2.1.0)
+- `delimiter` translates each value in a cell that holds several. (2.1.0)
+- New SQL function `initcap(text)`: *Sør-Odal* from *SØR-ODAL*. (2.1.0)
+
+**Editor**
+
+- **load** opens a panel with the saved configs as a folder tree, with a search, instead of one
+  long dropdown. Configs in subfolders are listed too. (2.1.0)
+- [Another pipeline folder](editor/overview.md#opening-a-pipeline): **change folder…** in that
+  panel opens the pipelines of any folder on disk, and saves there. (2.1.0)
+- Opening a config whose source names no layer no longer counts as an unsaved change when the
+  editor fills in the file's layer. (2.1.0)
+- The map's **view** dropdown lists the output layers when a pipeline has several. (2.1.0)
+- The mapping tab offers the columns of merged sources. (2.1.0)
+- An error in an output layer's filter names the filter, not the first mapping row. (2.1.0)
+
 ## 2.0 — 2026-12-14
 
 A new look. Pipelines load as in 1.12; 2.0.2 reads more web services and data types.

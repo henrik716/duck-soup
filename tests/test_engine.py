@@ -3,14 +3,17 @@ data/ files, asserting on the GeoPackage(s) actually written to disk.
 """
 from __future__ import annotations
 
+import json
 import sqlite3
 from pathlib import Path
 
+import duckdb
 import pytest
 
 from duck_soup import mapping
 from duck_soup.config import MAP_FUNCS, CodeCase, CodeList, load_config, load_config_dict, reject_layer_names
-from duck_soup.engine import Engine, preview_config_pipeline, run_config
+from duck_soup.derive import init_duckdb
+from duck_soup.engine import Engine, MappingError, preview_config_pipeline, run_config
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PIPELINES_DIR = REPO_ROOT / "pipelines"
@@ -1167,3 +1170,228 @@ def test_attribute_and_dissolve_steps_in_plan_counts_branches_and_geoparquet(tmp
     con = duckdb.connect()
     init_duckdb(con)
     assert sorted(con.execute(f"SELECT name, n FROM read_parquet('{out}')").fetchall()) == rows
+
+
+def _write_features(path: Path, features: list[dict]) -> str:
+    fc = {"type": "FeatureCollection", "features": features}
+    path.write_text(json.dumps(fc), encoding="utf-8")
+    return str(path).replace("\\", "/")
+
+
+def _pt_feature(lon: float, lat: float, props: dict, fid=None) -> dict:
+    f = {
+        "type": "Feature",
+        "properties": props,
+        "geometry": {"type": "Point", "coordinates": [lon, lat]},
+    }
+    if fid is not None:
+        f["id"] = fid
+    return f
+
+
+def test_layer_filter_mapping_error_reports_layer_filter_path(tmp_path: Path):
+    uri = _write_features(tmp_path / "pts.geojson", [_pt_feature(10.0, 59.0, {"kind": "A"})])
+    cfg = load_config_dict({
+        "name": "t",
+        "output": str(tmp_path / "out.gpkg"),
+        "pipelines": [{
+            "name": "p",
+            "sources": [{"id": "s", "format": "geojson", "uri": uri, "crs": "EPSG:4326"}],
+            "base": "s",
+            "mapping": [{"to": "out_kind", "from": "kind"}],
+            "layers": [{"layer": "L1", "crs": "EPSG:25833", "filter": "out_kind = 'A'"}],
+        }],
+    })
+    with pytest.raises(MappingError) as exc:
+        preview_config_pipeline(cfg)
+    assert exc.value.path == "pipelines.0.layers.0.filter"
+
+
+def test_preview_selects_secondary_layer_by_index_and_name(tmp_path: Path):
+    uri = _write_features(tmp_path / "pts.geojson", [
+        _pt_feature(10.0, 59.0, {"kind": "A", "name": "Alpha"}),
+        _pt_feature(10.1, 59.1, {"kind": "B", "name": "Beta"}),
+    ])
+    cfg = load_config_dict({
+        "name": "t",
+        "output": str(tmp_path / "out.gpkg"),
+        "pipelines": [{
+            "name": "p",
+            "sources": [{"id": "s", "format": "geojson", "uri": uri, "crs": "EPSG:4326"}],
+            "base": "s",
+            "mapping": [{"to": "name", "from": "name"}],
+            "layers": [
+                {"layer": "LayerA", "crs": "EPSG:25833", "filter": "kind = 'A'"},
+                {"layer": "LayerB", "crs": "EPSG:25833", "filter": "kind = 'B'"},
+            ],
+        }],
+    })
+    assert [r["name"] for r in preview_config_pipeline(cfg, layer=0)] == ["Alpha"]
+    assert [r["name"] for r in preview_config_pipeline(cfg, layer=1)] == ["Beta"]
+    assert [r["name"] for r in preview_config_pipeline(cfg, layer="LayerB")] == ["Beta"]
+    with pytest.raises(ValueError, match="unknown layer"):
+        preview_config_pipeline(cfg, layer="Missing")
+
+
+def test_derived_source_columns_and_drop(tmp_path: Path):
+    j1 = tmp_path / "t1.json"
+    j2 = tmp_path / "t2.json"
+    # Tile 1 has empty list (inferred JSON[]), tile 2 has VARCHAR[] — dropping `bad` in derived_source avoids clash.
+    j1.write_text(json.dumps([{"id": 1, "meta": {"code": "X"}, "bad": []}]), encoding="utf-8")
+    j2.write_text(json.dumps([{"id": 2, "meta": {"code": "Y"}, "bad": ["BOOKING_COM"]}]), encoding="utf-8")
+    cfg = load_config_dict({
+        "name": "ds_shape",
+        "output": str(tmp_path / "out.gpkg"),
+        "pipelines": [{
+            "name": "p",
+            "sources": [
+                {"id": "t1", "format": "json", "uri": str(j1).replace("\\", "/")},
+                {"id": "t2", "format": "json", "uri": str(j2).replace("\\", "/")},
+            ],
+            "derived_sources": [
+                {
+                    "id": "t2_clean",
+                    "from": "t2",
+                    "columns": [{"to": "code", "expr": "meta.code"}],
+                    "drop": ["bad", "meta"],
+                }
+            ],
+            "base": "t1",
+            "steps": [
+                {"type": "attributes", "columns": [{"to": "code", "expr": "meta.code"}], "drop": ["bad", "meta"]},
+                {"type": "merge", "source": "t2_clean"},
+            ],
+            "mapping": [{"to": "id", "from": "id"}, {"to": "code", "from": "code"}],
+            "layers": [{"layer": "out", "crs": "EPSG:25833"}],
+        }],
+    })
+    rows = preview_config_pipeline(cfg)
+    assert sorted((r["id"], r["code"]) for r in rows) == [(1, "X"), (2, "Y")]
+
+
+def test_geojson_flatten_nested(tmp_path: Path):
+    uri = _write_features(tmp_path / "nested.geojson", [
+        _pt_feature(10.0, 59.0, {"name": "Plant", "report": {"year": 2026, "ph": 7.4}}),
+    ])
+    cfg = load_config_dict({
+        "name": "flat",
+        "output": str(tmp_path / "out.gpkg"),
+        "pipelines": [{
+            "name": "p",
+            "sources": [{
+                "id": "s", "format": "geojson", "uri": uri, "crs": "EPSG:4326",
+                "flatten_nested": True,
+            }],
+            "base": "s",
+            "mapping": [
+                {"to": "name", "from": "name"},
+                {"to": "year", "from": "report_year"},
+                {"to": "ph", "from": "report_ph"},
+            ],
+            "layers": [{"layer": "out", "crs": "EPSG:25833"}],
+        }],
+    })
+    rows = preview_config_pipeline(cfg)
+    assert rows[0]["name"] == "Plant"
+    assert rows[0]["year"] == 2026
+    assert pytest.approx(rows[0]["ph"]) == 7.4
+
+
+def test_initcap_and_codelist_delimiter_and_shared_ref(tmp_path: Path):
+    uri = _write_features(tmp_path / "aqua.geojson", [
+        _pt_feature(10.0, 59.0, {"navn": "ÅLESUND HAVBRUK", "arter": "Laks, Regnbueørret, Ørret"}),
+        _pt_feature(10.1, 59.1, {"navn": "ØSTFOLD FISK", "arter": ""}),
+    ])
+    cfg = load_config_dict({
+        "name": "aqua",
+        "output": str(tmp_path / "out.gpkg"),
+        "codelists": {
+            "fish_species": {
+                "case_insensitive": True,
+                "delimiter": ", ",
+                "cases": [
+                    {"match": "Laks", "value": "Salmon"},
+                    {"match": "Regnbueørret", "value": "Rainbow trout"},
+                    {"match": "Ørret", "value": "Trout"},
+                ],
+                "default": "Unknown",
+            }
+        },
+        "pipelines": [{
+            "name": "p",
+            "sources": [{"id": "s", "format": "geojson", "uri": uri, "crs": "EPSG:4326"}],
+            "base": "s",
+            "mapping": [
+                {"to": "name", "expr": 'initcap("navn")'},
+                {"to": "species", "codelist": {"source": "arter", "ref": "fish_species"}},
+            ],
+            "layers": [{"layer": "out", "crs": "EPSG:25833"}],
+        }],
+    })
+    rows = preview_config_pipeline(cfg)
+    by_name = {r["name"]: r["species"] for r in rows}
+    assert by_name["Ålesund Havbruk"] == "Salmon, Rainbow trout, Trout"
+    assert by_name["Østfold Fisk"] == "Unknown"
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("NORD-FRON", "Nord-Fron"),
+    ("SØR-ODAL (VEST)", "Sør-Odal (Vest)"),
+    ("KARI'S KAFÉ", "Kari's Kafé"),
+    ("A\u030alesund", "A\u030alesund"),  # Å as A + combining ring: the l isn't a new word
+    ("RV3  og E6", "Rv3  Og E6"),
+    ("", ""),
+    (None, None),
+])
+def test_initcap_word_starts(text, expected):
+    con = duckdb.connect()
+    init_duckdb(con)
+    try:
+        assert con.execute("SELECT initcap(?::VARCHAR)", [text]).fetchone()[0] == expected
+    finally:
+        con.close()
+
+
+def test_codelist_delimiter_with_a_file_keeps_the_order_of_the_values(tmp_path):
+    # Many rows, so the lookup runs in parallel: string_agg then joins in any order unless told.
+    lookup = tmp_path / "codes.csv"
+    lookup.write_text("k,v\n" + "\n".join(f"k{i},v{i}" for i in range(200)), encoding="utf-8")
+    cells = [[f"k{(row * 7 + j * 31) % 220}" for j in range(6)] for row in range(20_000)]
+    data = tmp_path / "data.csv"
+    data.write_text("codes\n" + "\n".join(f'"{",".join(c)}"' for c in cells), encoding="utf-8")
+    cfg = load_config_dict({
+        "name": "t", "output": str(tmp_path / "out.gpkg"),
+        "pipelines": [{
+            "name": "p", "sources": [{"id": "s", "format": "csv", "uri": data.as_posix()}], "base": "s",
+            "mapping": [{"to": "codes", "from": "codes"}, {"to": "labels", "codelist": {
+                "source": "codes", "delimiter": ",", "default": "?",
+                "file": lookup.as_posix(), "file_match_col": "k", "file_value_col": "v",
+            }}],
+            "layers": [{"layer": "l", "crs": "EPSG:25833"}],
+        }],
+    })
+    rows = preview_config_pipeline(cfg, limit=len(cells))
+    assert len(rows) == len(cells)
+    label = {f"k{i}": f"v{i}" for i in range(200)}
+    wrong = [r for r in rows if r["labels"] != ",".join(label.get(k, "?") for k in r["codes"].split(","))]
+    assert wrong == []
+
+
+@pytest.mark.parametrize("lookup", ["cases", "file"])
+def test_codelist_delimiter_leaves_out_values_without_a_match(tmp_path, lookup):
+    # No default: an unknown value is left out, and a cell with only unknown ones is NULL.
+    codes = tmp_path / "codes.csv"
+    codes.write_text("k,v\na,A\nb,B\n", encoding="utf-8")
+    cl = CodeList(source="s", delimiter=",", **(
+        {"cases": [{"match": "a", "value": "A"}, {"match": "b", "value": "B"}]} if lookup == "cases"
+        else {"file": codes.as_posix(), "file_match_col": "k", "file_value_col": "v"}
+    ))
+    con = duckdb.connect()
+    init_duckdb(con)
+    try:
+        rows = con.execute(
+            f"SELECT s, {mapping.codelist_expr(cl)} FROM (VALUES ('b, x,a'), ('x,y'), (''), (NULL)) t(s)"
+        ).fetchall()
+    finally:
+        con.close()
+    assert dict(rows) == {"b, x,a": "B,A", "x,y": None, "": None, None: None}

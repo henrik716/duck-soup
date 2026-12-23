@@ -1,7 +1,7 @@
 import './styles.css'
 
 import {
-  fetchMeta, fetchVersion, fetchPipelineNames, fetchPipeline, savePipeline,
+  fetchMeta, fetchVersion, fetchPipelineList, fetchPipeline, savePipeline,
   abortInspects, validateConfig, previewConfig, runConfig, cancelRun, exportScript, fetchPlan, fetchCounts,
   fetchProgress, cancelPreview,
 } from './api'
@@ -12,7 +12,7 @@ import { closeFlowEditor, syncFlowEditor } from './flow-editor'
 import { renderSqlPlan, renderSqlPlanError, revealPlanStep, sqlPlanText } from './sql-plan'
 import { renderRunHistory } from './run-history'
 import { qs, mkEl, esc, wireCollapse, docsUrl } from './dom'
-import { META } from './state'
+import { META, autoFill } from './state'
 import { pipelineCard } from './cards/pipeline-card'
 import { buildMetadataSection } from './metadata'
 import { collectConfig, hydrate } from './config-io'
@@ -23,11 +23,13 @@ import { setPreviewBusy, resetPreviewBusy, setRunBusy, setPreviewProgress, setPr
 import { initHistory, wireHistoryShortcuts, pushSnapshot, clearHistory } from './history'
 import { openPasteYamlModal } from './paste-yaml'
 import { initTheme, toggleTheme, getTheme, onThemeChange } from './theme'
-import type { Config, CountsResponse, PreviewResponse, SourceProgress, WrittenLayer } from './types'
+import type { Config, CountsResponse, PipelineListResponse, PreviewResponse, SourceProgress, WrittenLayer } from './types'
 import { formatPendingSources, pendingPercent, PENDING_RETRY_MS } from './schema'
 import { renderIcons } from './icons'
 import { describeProblemPath, parseProblems, type Problem } from './problem-path'
 import { wirePalette } from './palette'
+import { initPicker, updatePicker } from './pipeline-picker'
+import { folderLabel, withRecent } from './pipeline-tree'
 
 const LAST_CONFIG_KEY = 'ducksoup.lastConfig'
 
@@ -67,12 +69,14 @@ let bboxMoveTimer = 0
 let lastErrorDetail = ''
 let lastSavedJson = ''
 let loadedConfigName = ''
+// The open pipeline folder and what's in it.
+let pipelineList: PipelineListResponse = { folder: '', path: '', names: [], truncated: false }
 
 // Global active preview state. This is the single source of truth for what the table and
 // map are showing; the map toolbar's "view" dropdown writes into it rather than
 // short-circuiting the preview path, which is what used to make the target unpredictable.
 // 'rejects' previews the rejects of step `stepIdx` (a step with a `rejects` layer).
-let activePreview: { type: 'output' | 'source' | 'step' | 'rejects'; id?: string; stepIdx?: number; pipelineIdx?: number } = { type: 'output' }
+let activePreview: { type: 'output' | 'source' | 'step' | 'rejects'; id?: string; stepIdx?: number; pipelineIdx?: number; layerIdx?: number } = { type: 'output' }
 
 // ---- dirty tracking ----
 function currentJson(): string {
@@ -94,6 +98,12 @@ function updateDirtyIndicator(json?: string): void {
   const dirty = isDirty(json)
   btn?.classList.toggle('dirty', dirty)
   if (btn) btn.title = dirty ? 'Save config — you have unsaved changes' : 'Save config'
+}
+
+autoFill.run = fill => {
+  const dirty = isDirty()
+  fill()
+  if (!dirty && lastSavedJson) markSaved()
 }
 
 /** Ask before throwing away unsaved work. Returns true if it's safe to proceed. */
@@ -153,6 +163,12 @@ function previewLabel(): string | null {
   }
   // Output previews are the default and only worth calling out when it's ambiguous which
   // pipeline's output you're looking at.
+  const lyrIdx = activePreview.layerIdx ?? 0
+  const lyrName = cfg.pipelines[activePreview.pipelineIdx ?? 0]?.layers?.[lyrIdx]?.layer
+  const multiLayers = (cfg.pipelines[activePreview.pipelineIdx ?? 0]?.layers?.length ?? 0) > 1
+  if (multiLayers && lyrName) {
+    return `Output layer <strong>${esc(lyrName)}</strong>${multi && plName ? ` of ${esc(plName)}` : ''}`
+  }
   if (multi && plName) return `Output of pipeline <strong>${esc(plName)}</strong>`
   return null
 }
@@ -207,6 +223,22 @@ function updateMapLayerSelect(cfg: Config): void {
   if (!sel) return
   const prev = sel.value
   sel.innerHTML = '<option value="">pipeline output</option>'
+  const hasMultiLayers = cfg.pipelines.some(p => (p.layers?.length ?? 0) > 1)
+  if (hasMultiLayers) {
+    const og = document.createElement('optgroup')
+    og.label = 'output layers'
+    cfg.pipelines.forEach((pdef, pIdx) => {
+      (pdef.layers || []).forEach((lyr, lIdx) => {
+        const opt = document.createElement('option')
+        opt.value = `layer:${pIdx}:${lIdx}`
+        opt.textContent = cfg.pipelines.length > 1 ? `${pdef.name} / ${lyr.layer}` : lyr.layer
+        og.appendChild(opt)
+      })
+    })
+    sel.appendChild(og)
+  }
+  const srcGroup = hasMultiLayers ? document.createElement('optgroup') : null
+  if (srcGroup) srcGroup.label = 'sources'
   cfg.pipelines.forEach(pdef => {
     pdef.sources.forEach(src => {
       if (!src.id) return
@@ -214,12 +246,13 @@ function updateMapLayerSelect(cfg: Config): void {
       const opt = document.createElement('option')
       opt.value = src.id
       opt.textContent = label
-      sel.appendChild(opt)
+      ;(srcGroup ?? sel).appendChild(opt)
     })
   })
+  if (srcGroup && srcGroup.children.length) sel.appendChild(srcGroup)
   if ([...sel.options].some(o => o.value === prev)) sel.value = prev
-  else if (prev && activePreview.type === 'source') {
-    // The source being previewed was renamed or removed — fall back to the output.
+  else if (prev && (activePreview.type === 'source' || activePreview.layerIdx !== undefined)) {
+    // The source or layer being previewed was renamed or removed — fall back to the output.
     activePreview = { type: 'output', pipelineIdx: activePreview.pipelineIdx }
     updatePreviewBanner()
   }
@@ -482,8 +515,9 @@ async function runPreview(): Promise<void> {
     activeStep = cfg.pipelines[pipelineIdx]?.steps?.[(activePreview.stepIdx as number) - 1] ?? null
   }
 
+  const layerIdx = activePreview.type === 'output' ? (activePreview.layerIdx ?? 0) : undefined
   return showPreview(
-    () => previewConfig(cfg, pipelineIdx, previewLimit, preview_until_step, bbox, rejects),
+    () => previewConfig(cfg, pipelineIdx, previewLimit, preview_until_step, bbox, rejects, undefined, undefined, layerIdx),
     activeStep,
   )
 }
@@ -497,7 +531,8 @@ function sourcePreviewConfig(cfg: Config, sourceId: string): Config | null {
     output: 'preview.gpkg',
     pipelines: [{
       name: 'preview',
-      sources: [src],
+      // An optional source can't be a pipeline's base, which it is here.
+      sources: [{ ...src, optional: undefined }],
       base: sourceId,
       steps: [],
       mapping: [],
@@ -592,20 +627,16 @@ async function save(): Promise<void> {
 
   // Saving over a *different* existing config silently replaced it. Re-saving the config
   // you currently have open is the normal case and shouldn't prompt.
-  const existing = [...(qs<HTMLSelectElement>('#loadSelect')?.options ?? [])].map(o => o.value).filter(Boolean)
-  if (name !== loadedConfigName && existing.includes(name)) {
+  if (name !== loadedConfigName && pipelineList.names.includes(name)) {
     if (!window.confirm(`A config named "${name}" already exists. Overwrite it?`)) return
   }
 
-  const r = await savePipeline(name, cfg)
+  const r = await savePipeline(name, pipelineList.folder, cfg)
   if (r.ok) {
-    loadedConfigName = name
-    try { localStorage.setItem(LAST_CONFIG_KEY, name) } catch { /* private mode */ }
+    setLoadedConfig(name)
     setStatus('ok', `saved ${name}.yaml`)
     showToast(`Saved: ${name}`, 'ok')
     await loadList()
-    const sel = qs<HTMLSelectElement>('#loadSelect')!
-    sel.value = name
     markSaved()
     refreshRunHistory()
   } else {
@@ -733,7 +764,7 @@ async function run(): Promise<void> {
   add('running…', 'log-pulse', 'log-pulse-line')
 
   try {
-    const d = await runConfig(cfg, historyName(), reuseDownloadsMinutes())
+    const d = await runConfig(cfg, historyName(), pipelineList.folder, reuseDownloadsMinutes())
     document.getElementById('log-pulse-line')?.remove()
     ;(d.log || []).forEach(l => add(l))
     const elapsed = ((Date.now() - startedAt) / 1000).toFixed(1)
@@ -866,7 +897,7 @@ function refreshRunHistory(): void {
   const name = historyName()
   const scope = qs<HTMLElement>('#runsScope')
   if (scope) scope.textContent = name ? `· ${name}` : ''
-  renderRunHistory(container, name)
+  renderRunHistory(container, name, pipelineList.folder, pipelineList.path)
 }
 
 /** Forget everything tied to the previously open config. */
@@ -876,11 +907,73 @@ function resetForNewConfig(): void {
   setCountStatus('')
 }
 
-// ---- load pipeline list ----
+// ---- the pipeline folder ----
+// The open config always belongs to the open folder: changing folder leaves the config, so
+// there's never a doubt about where save writes.
+
+const folderKey = () => `ducksoup.pipelineFolder:${META.project}`
+/** The config last open in a folder (the plain key is the project's own pipelines/). */
+const lastConfigKey = (folder: string) => (folder ? `${LAST_CONFIG_KEY}:${folder}` : LAST_CONFIG_KEY)
+
+function readStored(key: string): string {
+  try { return localStorage.getItem(key) ?? '' } catch { return '' /* private mode */ }
+}
+function store(key: string, value: string): void {
+  try { localStorage.setItem(key, value) } catch { /* private mode */ }
+}
+
+function readFolders(): { current: string; recent: string[] } {
+  try {
+    const v = JSON.parse(readStored(folderKey()))
+    return {
+      current: typeof v.current === 'string' ? v.current : '',
+      recent: Array.isArray(v.recent) ? v.recent.filter((f: unknown) => typeof f === 'string') : [],
+    }
+  } catch { return { current: '', recent: [] } }
+}
+
+function useList(list: PipelineListResponse, recent: string[]): void {
+  pipelineList = list
+  store(folderKey(), JSON.stringify({ current: list.folder, recent }))
+  updatePicker({ ...list, recent })
+}
+
+/** Read the open folder's list again. */
 async function loadList(): Promise<void> {
-  const names = await fetchPipelineNames()
-  const sel = qs<HTMLSelectElement>('#loadSelect')!
-  sel.innerHTML = '<option value="">— config —</option>' + names.map(n => `<option>${esc(n)}</option>`).join('')
+  const list = await fetchPipelineList(pipelineList.folder)
+  if (list) useList(list, readFolders().recent)
+}
+
+async function changeFolder(folder: string): Promise<boolean> {
+  if (folder === pipelineList.folder || folder === pipelineList.path) { await loadList(); return true }
+  if (!confirmDiscard(`Open ${folder ? `the folder "${folderLabel(folder)}"` : "the project's own pipelines"}`)) return false
+  // For a free connection to the server, as in loadPipelineConfig.
+  abortInspects()
+  const list = await fetchPipelineList(folder)
+  if (!list || list.folder === pipelineList.folder) {
+    // The config stays open after all: build it again, so its sources are inspected.
+    hydrate(collectConfig(), sync)
+    if (list) { useList(list, readFolders().recent); return true }
+    showToast(`Can't open the folder ${folder}: it isn't there`, 'bad')
+    const { current, recent } = readFolders()
+    const left = recent.filter(f => f !== folder)
+    store(folderKey(), JSON.stringify({ current, recent: left }))
+    updatePicker({ recent: left })
+    return false
+  }
+  // Blank first, while the list is still the old folder's, then the config last open there.
+  newConfig()
+  useList(list, withRecent(readFolders().recent, list.folder))
+  const last = readStored(lastConfigKey(list.folder))
+  if (list.names.includes(last)) void loadPipelineConfig(last)
+  return true
+}
+
+/** Which saved config is open; '' for one that isn't saved yet. */
+function setLoadedConfig(name: string): void {
+  loadedConfigName = name
+  if (name) store(lastConfigKey(pipelineList.folder), name)
+  updatePicker({ current: name })
 }
 
 async function loadPipelineConfig(name: string): Promise<void> {
@@ -890,13 +983,15 @@ async function loadPipelineConfig(name: string): Promise<void> {
   // and this request would wait for a free one.
   abortInspects()
   let d
+  const { folder } = pipelineList
   try {
-    d = await fetchPipeline(name)
+    d = await fetchPipeline(name, folder)
   } catch (e) {
     setStatus('bad', 'load failed', String(e instanceof Error ? e.message : e))
     showToast(String(e instanceof Error ? e.message : e), 'bad')
     return
   }
+  if (folder !== pipelineList.folder) return // another folder was opened meanwhile
   activePreview = { type: 'output' }
   clearStepHighlights()
   resetPreviewBusy()
@@ -905,9 +1000,8 @@ async function loadPipelineConfig(name: string): Promise<void> {
   hydrate(d.config, sync)
   updatePreviewBanner()
 
-  loadedConfigName = name
+  setLoadedConfig(name)
   refreshRunHistory()
-  try { localStorage.setItem(LAST_CONFIG_KEY, name) } catch { /* private mode */ }
   const saveNameEl = qs<HTMLInputElement>('#saveName')
   if (saveNameEl) saveNameEl.value = name
   markSaved()
@@ -925,7 +1019,7 @@ function newConfig(): void {
   resetForNewConfig()
   hydrate(structuredClone(BLANK_CONFIG), sync)
   updatePreviewBanner()
-  loadedConfigName = ''
+  setLoadedConfig('')
   refreshRunHistory()
   const saveNameEl = qs<HTMLInputElement>('#saveName')
   if (saveNameEl) saveNameEl.value = ''
@@ -942,10 +1036,8 @@ function importConfig(cfg: Config): void {
   resetForNewConfig()
   hydrate(cfg, sync)
   updatePreviewBanner()
-  loadedConfigName = ''
+  setLoadedConfig('')
   refreshRunHistory()
-  const loadSel = qs<HTMLSelectElement>('#loadSelect')
-  if (loadSel) loadSel.value = ''
   const saveNameEl = qs<HTMLInputElement>('#saveName')
   if (saveNameEl) saveNameEl.value = cfg.name || ''
   markSaved()
@@ -1116,9 +1208,14 @@ function wireFocusTracking(): void {
 function wireMapLayerSelect(): void {
   document.getElementById('map-layer-select')?.addEventListener('change', e => {
     const id = (e.target as HTMLSelectElement).value
-    setActivePreview(id
-      ? { type: 'source', id, pipelineIdx: activePreview.pipelineIdx }
-      : { type: 'output', pipelineIdx: activePreview.pipelineIdx })
+    const m = id.match(/^layer:(\d+):(\d+)$/)
+    if (m) {
+      setActivePreview({ type: 'output', pipelineIdx: Number(m[1]), layerIdx: Number(m[2]) })
+    } else if (id) {
+      setActivePreview({ type: 'source', id, pipelineIdx: activePreview.pipelineIdx })
+    } else {
+      setActivePreview({ type: 'output', pipelineIdx: activePreview.pipelineIdx })
+    }
   })
 }
 
@@ -1253,20 +1350,18 @@ function wireHeaderActions(): void {
 }
 
 function wireLoadSaveControls(): void {
-  const loadSel = qs<HTMLSelectElement>('#loadSelect')
-  loadSel?.addEventListener('change', e => {
-    const name = (e.target as HTMLSelectElement).value
-    if (!confirmDiscard(`Load "${name}"`)) {
-      // Put the dropdown back where it was rather than leaving it lying about what's open.
-      if (loadSel) loadSel.value = loadedConfigName
-      return
-    }
-    loadPipelineConfig(name)
+  updatePicker({ project: META.project })
+  initPicker({
+    load: name => {
+      if (!confirmDiscard(`Load "${name}"`)) return false
+      void loadPipelineConfig(name)
+      return true
+    },
+    changeFolder,
   })
 
   qs('#newBtn')?.addEventListener('click', () => {
     if (!confirmDiscard('Start a new config')) return
-    if (loadSel) loadSel.value = ''
     newConfig()
   })
 
@@ -1322,19 +1417,25 @@ function wirePreviewStepEvent(): void {
 
 // Opens the config the user had last, falling back to the first saved one, else a blank.
 async function loadInitialConfig(): Promise<void> {
-  await loadList()
-  const names = [...qs<HTMLSelectElement>('#loadSelect')!.options].map(o => o.value).filter(Boolean)
-  let remembered = ''
-  try { remembered = localStorage.getItem(LAST_CONFIG_KEY) ?? '' } catch { /* private mode */ }
+  const { current, recent } = readFolders()
+  let list = await fetchPipelineList(current)
+  if (!list) {
+    showToast(`The pipeline folder ${current} isn't there any more: back to the project's own`, 'bad')
+    list = await fetchPipelineList('')
+  }
+  if (list) useList(list, recent)
+  const names = pipelineList.names
+  const remembered = readStored(lastConfigKey(pipelineList.folder))
 
-  const initial = names.includes(remembered) ? remembered : names[0]
+  // The first one of the project's own; a folder picked elsewhere may hold anything, so there
+  // nothing is opened (and maybe downloaded) before it's asked for.
+  const initial = names.includes(remembered) ? remembered : pipelineList.folder ? '' : names[0]
   if (initial) {
-    qs<HTMLSelectElement>('#loadSelect')!.value = initial
     await loadPipelineConfig(initial)
   } else {
     hydrate(structuredClone(BLANK_CONFIG), sync)
     markSaved()
-    showToast('No saved configs yet — add a source to get started.', 'info')
+    if (!names.length) showToast('No saved configs yet — add a source to get started.', 'info')
   }
 }
 

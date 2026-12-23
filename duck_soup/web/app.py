@@ -90,6 +90,8 @@ def index() -> FileResponse:
 def meta() -> dict:
     """Vocabulary for the editor's dropdowns."""
     return {
+        # Which project this is: the editor remembers the pipeline folder it had open per project.
+        "project": ROOT.as_posix(),
         "formats": SOURCE_FORMATS,
         "predicates": JOIN_PREDICATES,
         "funcs": MAP_FUNCS,
@@ -112,14 +114,76 @@ def version_endpoint() -> dict:
     return version.version_info()
 
 
+def _pipeline_folder(folder: str) -> Path:
+    """The folder pipelines are opened from and saved in: PIPELINE_DIR for "", else one the
+    user picked in the editor (absolute, or relative to ROOT like the file browser's paths)."""
+    if not folder.strip():
+        return PIPELINE_DIR.resolve()
+    path = _resolve_browse_dir(folder.strip())
+    if not path.is_dir():
+        raise HTTPException(404, f"folder '{folder}' not found")
+    return path
+
+
+def _pipeline_path(name: str, folder: str = "") -> Path:
+    """Resolve a pipeline name (optionally inside subfolders, e.g. 'Birds/Mallards')
+    under the pipeline folder, refusing any path that escapes it."""
+    clean = name.strip().strip("/\\")
+    if not clean or any(part in ("", ".", "..") for part in clean.replace("\\", "/").split("/")):
+        raise HTTPException(400, f"invalid pipeline name '{name}'")
+    if clean.lower().endswith(".yaml"):
+        clean = clean[:-5]
+    root = _pipeline_folder(folder)
+    target = (root / f"{clean}.yaml").resolve()
+    if not target.is_relative_to(root):
+        raise HTTPException(400, f"invalid pipeline name '{name}'")
+    return target
+
+
+def _pipeline_names(root: Path) -> tuple[list[str], bool]:
+    """Every .yaml below `root`, as 'subfolder/name', and whether the search stopped early:
+    the folder is the user's pick, so it may be a whole drive (bounded like search_files)."""
+    deadline = time.monotonic() + 3.0
+    names: list[str] = []
+    queue, scanned = [root], 0
+    while queue:
+        if scanned >= 50_000 or time.monotonic() > deadline:
+            return sorted(names), True
+        try:
+            with os.scandir(queue.pop(0)) as it:
+                children = list(it)
+        except OSError:
+            continue
+        scanned += len(children)
+        for e in children:
+            try:
+                if e.is_dir(follow_symlinks=False):
+                    if not e.name.startswith(".") and e.name not in _HIDDEN_DIRS:
+                        queue.append(Path(e.path))
+                elif e.name.endswith(".yaml") and e.is_file():
+                    names.append(Path(e.path).relative_to(root).with_suffix("").as_posix())
+            except OSError:
+                continue
+    return sorted(names), False
+
+
 @app.get("/api/pipelines")
-def list_pipelines() -> list[str]:
-    return sorted(p.stem for p in PIPELINE_DIR.glob("*.yaml"))
+def list_pipelines(folder: str = "") -> dict:
+    """The pipelines in a folder and its subfolders. `folder` comes back as the editor should
+    remember it: "" for the project's own pipelines/, else the absolute path."""
+    root = _pipeline_folder(folder)
+    names, truncated = _pipeline_names(root)
+    return {
+        "folder": "" if root == PIPELINE_DIR.resolve() else root.as_posix(),
+        "path": root.as_posix(),
+        "names": names,
+        "truncated": truncated,
+    }
 
 
-@app.get("/api/pipelines/{name}")
-def get_pipeline(name: str) -> dict:
-    path = PIPELINE_DIR / f"{name}.yaml"
+@app.get("/api/pipelines/{name:path}")
+def get_pipeline(name: str, folder: str = "") -> dict:
+    path = _pipeline_path(name, folder)
     if not path.exists():
         raise HTTPException(404, f"pipeline '{name}' not found")
     text = path.read_text(encoding="utf-8")
@@ -145,14 +209,16 @@ class SaveRequest(BaseModel):
     config: dict
 
 
-@app.post("/api/pipelines/{name}")
-def save_pipeline(name: str, req: SaveRequest) -> dict:
+@app.post("/api/pipelines/{name:path}")
+def save_pipeline(name: str, req: SaveRequest, folder: str = "") -> dict:
+    path = _pipeline_path(name, folder)
     try:
         cfg = load_config_dict(req.config)
     except Exception as e:
         raise HTTPException(422, f"invalid config: {e}")
     text = dump_config_yaml(cfg)
-    (PIPELINE_DIR / f"{name}.yaml").write_text(text, encoding="utf-8")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
     return {"ok": True, "yaml": text}
 
 
@@ -295,6 +361,8 @@ class RunRequest(BaseModel):
     config: dict
     # The saved config's name, which keys its run history; defaults to the config's own name.
     name: str | None = None
+    # The pipeline folder that config is in ("": the project's own), see _pipeline_folder.
+    folder: str = ""
     # Minutes: a remote file downloaded at most this long ago is used as it is instead of
     # being downloaded again (the Run Logs tab's "reuse downloads"). None: always download.
     reuse_downloads: float | None = None
@@ -311,9 +379,11 @@ async def run(req: RunRequest) -> dict:
     written: list[dict] = []
     started = datetime.now(timezone.utc)
 
+    run_name, run_file = _run_key((req.name or "").strip() or cfg.name, req.folder)
+
     def record(**result) -> None:
         history.record_run(
-            RUNS_ROOT, (req.name or "").strip() or cfg.name, trigger="editor",
+            RUNS_ROOT, run_name, trigger="editor", file=run_file,
             started=started, finished=datetime.now(timezone.utc),
             layers=written, log=log_lines, yaml_text=dump_config_yaml(cfg), **result,
         )
@@ -400,18 +470,28 @@ def _trace(e: Exception) -> str | None:
     return getattr(e, "trace", None) or traceback.format_exc()
 
 
-@app.get("/api/runs/{name}")
-def list_runs(name: str, limit: int = 50) -> dict:
-    """The newest runs of a config, newest first: editor runs and scheduled CLI runs."""
-    return {"runs": history.list_runs(RUNS_ROOT, name, limit=max(1, min(limit, history.MAX_RUNS)))}
+def _run_key(name: str, folder: str) -> tuple[str, str | None]:
+    """The name (and file) a config's runs are recorded under, see history.run_key."""
+    try:
+        return history.run_key(_pipeline_path(name, folder), PIPELINE_DIR)
+    except HTTPException:  # not a name a file can have: an unsaved config's
+        return name, None
 
 
-@app.get("/api/runs/{name}/{run_id}")
-def get_run(name: str, run_id: str) -> dict:
-    record = history.get_run(RUNS_ROOT, name, run_id)
-    if record is None:
-        raise HTTPException(404, f"no run '{run_id}' for '{name}'")
-    return record
+@app.get("/api/runs/{name:path}")
+def list_runs(name: str, limit: int = 50, folder: str = "") -> dict:
+    """The newest runs of a config, newest first: editor runs and scheduled CLI runs. With a
+    run's id after the name, that run's full record. (One route for both: the name can hold
+    slashes itself, `Birds/Mallards`.)"""
+    config, _, run_id = name.rpartition("/")
+    if config and history.is_run_id(run_id):
+        record = history.get_run(RUNS_ROOT, _run_key(config, folder)[0], run_id)
+        if record is None:
+            raise HTTPException(404, f"no run '{run_id}' for '{config}'")
+        return record
+    key, file = _run_key(name, folder)
+    limit = max(1, min(limit, history.MAX_RUNS))
+    return {"runs": history.list_runs(RUNS_ROOT, key, limit=limit, file=file)}
 
 
 class ExportScriptRequest(BaseModel):
@@ -465,13 +545,16 @@ def export_script(req: ExportScriptRequest) -> dict:
     except Exception as e:
         raise HTTPException(422, f"invalid config: {e}")
     yaml_text = dump_config_yaml(cfg)
-    script = _render_export_script(req.name, yaml_text)
-    return {"ok": True, "script": script, "filename": f"{req.name}.py"}
+    name = req.name.replace("\\", "/").rstrip("/").rpartition("/")[2] or "pipeline"
+    script = _render_export_script(name, yaml_text)
+    return {"ok": True, "script": script, "filename": f"{name}.py"}
 
 
 class PreviewRequest(BaseModel):
     config: dict
     pipeline_idx: int = 0
+    # Which output layer to preview (index or layer name; defaults to 0).
+    layer: int | str = 0
     # No upper bound: the editor warns above 20 000 features that a big GeoJSON
     # payload may make the browser slow or unresponsive, but lets the user go ahead.
     limit: int = Field(default=1000, ge=1)
@@ -532,7 +615,7 @@ def preview(req: PreviewRequest) -> dict:
         rows = ENGINE.call(
             "preview", req.config, pipeline_idx=req.pipeline_idx, limit=req.limit,
             preview_until_step=req.preview_until_step, bbox=req.bbox, rejects=req.rejects,
-            sample=req.sample, http="cached" if req.cached_http else "pending",
+            sample=req.sample, layer=req.layer, http="cached" if req.cached_http else "pending",
             tag=("preview", req.client) if req.client else None, stale=stale, urgent=True,
         )
         pending = _http_pending(rows, http_client, signature)

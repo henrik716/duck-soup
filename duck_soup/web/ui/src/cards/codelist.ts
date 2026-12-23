@@ -3,6 +3,7 @@ import { comboField, wireCombos } from '../combo'
 import { openFileExplorer } from '../file-explorer'
 import { openOverlay, closeOverlay } from '../overlay'
 import { attachMembershipCheck } from '../validation'
+import { SHARED } from '../state'
 import type { CodeCase, CodeList } from '../types'
 import { renderIcons } from '../icons'
 
@@ -44,22 +45,25 @@ function caseRow(cr: Partial<CodeCase> = {}, syncFn: () => void): HTMLElement {
 }
 
 function codelistPanel(cl: Partial<CodeList> = {}, syncFn: () => void, availableColumns: string[] = []): HTMLElement {
-  const isFile = !!cl.file
+  const modeInit: 'rules' | 'file' | 'ref' = cl.ref ? 'ref' : cl.file ? 'file' : 'rules'
+  const sharedNames = Object.keys(SHARED.codelists)
   const panel = mkEl('div', { className: 'codelist-panel' })
   panel.innerHTML = `
     <div class="row">
       <label class="field grow">source column<input data-cl-source value="${esc(cl.source)}" placeholder="category"></label>
+      <label class="field" style="width:120px" title="Split multi-value cells on this separator, translate each token, and rejoin">delimiter (optional)<input data-cl-delim value="${esc(cl.delimiter)}" placeholder="e.g. , "></label>
       <label class="field-check"><input type="checkbox" data-cl-ci ${cl.case_insensitive !== false ? 'checked' : ''}> case-insensitive</label>
     </div>
     <div class="codelist-toggle">
-      <button type="button" data-mode="rules" class="${isFile ? '' : 'active'}">rules</button>
-      <button type="button" data-mode="file" class="${isFile ? 'active' : ''}">file lookup</button>
+      <button type="button" data-mode="rules" class="${modeInit === 'rules' ? 'active' : ''}">rules</button>
+      <button type="button" data-mode="file" class="${modeInit === 'file' ? 'active' : ''}">file lookup</button>
+      <button type="button" data-mode="ref" class="${modeInit === 'ref' ? 'active' : ''}">shared codelist</button>
     </div>
-    <div data-rules-block style="display:${isFile ? 'none' : 'block'}">
+    <div data-rules-block style="display:${modeInit === 'rules' ? 'block' : 'none'}">
       <div data-cases></div>
       <button class="mini ghost" data-addcase style="margin-top:4px"><i data-lucide="plus" style="width:12px;height:12px"></i> rule</button>
     </div>
-    <div data-file-block style="display:${isFile ? 'block' : 'none'}">
+    <div data-file-block style="display:${modeInit === 'file' ? 'block' : 'none'}">
       <div class="file-fields">
         <label class="field">csv path
           <div style="display:flex;gap:6px">
@@ -72,9 +76,16 @@ function codelistPanel(cl: Partial<CodeList> = {}, syncFn: () => void, available
       </div>
       <p class="hint">2-column CSV (or more); matched against the source column.</p>
     </div>
+    <div data-ref-block style="display:${modeInit === 'ref' ? 'block' : 'none'}">
+      <label class="field">shared codelist name
+        ${comboField('data-cl-ref', cl.ref ?? '', sharedNames, 'e.g. rock_types', 'Define shared codelists under top-level codelists: in YAML')}
+      </label>
+      <p class="hint">References a reusable codelist defined under top-level <code>codelists:</code> in the config.</p>
+    </div>
     <label class="field" style="margin-top:8px">default (optional)
       <input data-cl-default value="${esc(cl.default)}" placeholder="Unknown"></label>`
 
+  wireCombos(panel)
   const casesBox = panel.querySelector<HTMLElement>('[data-cases]')!
   ;(cl.cases || []).forEach(c => casesBox.appendChild(caseRow(c, syncFn)))
   panel.querySelector('[data-addcase]')!.addEventListener('click', () => {
@@ -85,19 +96,24 @@ function codelistPanel(cl: Partial<CodeList> = {}, syncFn: () => void, available
 
   const rulesBtn = panel.querySelector<HTMLButtonElement>('[data-mode="rules"]')!
   const fileBtn = panel.querySelector<HTMLButtonElement>('[data-mode="file"]')!
+  const refBtn = panel.querySelector<HTMLButtonElement>('[data-mode="ref"]')!
   const rulesBlock = panel.querySelector<HTMLElement>('[data-rules-block]')!
   const fileBlock = panel.querySelector<HTMLElement>('[data-file-block]')!
+  const refBlock = panel.querySelector<HTMLElement>('[data-ref-block]')!
 
-  const setMode = (m: 'rules' | 'file') => {
+  const setMode = (m: 'rules' | 'file' | 'ref') => {
     rulesBtn.classList.toggle('active', m === 'rules')
     fileBtn.classList.toggle('active', m === 'file')
+    refBtn.classList.toggle('active', m === 'ref')
     rulesBlock.style.display = m === 'rules' ? 'block' : 'none'
     fileBlock.style.display = m === 'file' ? 'block' : 'none'
+    refBlock.style.display = m === 'ref' ? 'block' : 'none'
     panel.dataset['mode'] = m
   }
-  setMode(isFile ? 'file' : 'rules')
+  setMode(modeInit)
   rulesBtn.onclick = () => { setMode('rules'); syncFn() }
   fileBtn.onclick = () => { setMode('file'); syncFn() }
+  refBtn.onclick = () => { setMode('ref'); syncFn() }
 
   panel.querySelector('.cl-browse-btn')!.addEventListener('click', () =>
     openFileExplorer(panel.querySelector<HTMLInputElement>('[data-cl-file]')!, { exts: ['csv'], title: 'select code list CSV' }))
@@ -114,12 +130,16 @@ function codelistPanel(cl: Partial<CodeList> = {}, syncFn: () => void, available
 
 function readCodelistPanel(panel: HTMLElement): CodeList {
   const g = (sel: string) => panel.querySelector<HTMLInputElement>(sel)?.value?.trim() ?? ''
+  const rawDelim = panel.querySelector<HTMLInputElement>('[data-cl-delim]')?.value ?? ''
   const cl: CodeList = {
     source: g('[data-cl-source]'),
     case_insensitive: panel.querySelector<HTMLInputElement>('[data-cl-ci]')!.checked,
   }
+  if (rawDelim) cl.delimiter = rawDelim
   const def = g('[data-cl-default]'); if (def) cl.default = def
-  if (panel.dataset['mode'] === 'file') {
+  if (panel.dataset['mode'] === 'ref') {
+    cl.ref = g('[data-cl-ref]')
+  } else if (panel.dataset['mode'] === 'file') {
     cl.file = g('[data-cl-file]')
     cl.file_match_col = g('[data-cl-matchcol]')
     cl.file_value_col = g('[data-cl-valuecol]')

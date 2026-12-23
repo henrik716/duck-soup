@@ -33,6 +33,7 @@ export function derivedSourceCard(ds: Partial<DerivedSource> = {}, syncFn: () =>
       </label>
       <div class="row" style="margin-top:8px">
         <label class="field grow">buffer distance (optional, working CRS units)<input data-k="buffer" type="number" step="any" placeholder="none"></label>
+        <label class="field grow">drop columns (optional, comma-separated)<input data-k="drop" placeholder="col_a, col_b"></label>
         <label class="field-check"><input type="checkbox" data-k="make_valid" checked> repair invalid geometry</label>
       </div>
       <p class="hint" style="margin-top:8px">A filtered/buffered view of an existing source, usable anywhere a step needs a "source" — fork part of a source, transform it, then join it back into the base flow.</p>
@@ -49,11 +50,17 @@ export function derivedSourceCard(ds: Partial<DerivedSource> = {}, syncFn: () =>
   })
 
   for (const [k, v] of Object.entries(ds)) {
-    if (k === 'make_valid') continue
+    if (k === 'make_valid' || k === 'columns' || k === 'drop') continue
     const inp = c.querySelector<HTMLInputElement | HTMLSelectElement>(`[data-k="${k}"]`)
     if (inp && v != null) inp.value = String(v)
   }
   c.querySelector<HTMLInputElement>('[data-k="make_valid"]')!.checked = ds.make_valid !== false
+  if (ds.drop?.length) {
+    const dropInp = c.querySelector<HTMLInputElement>('[data-k="drop"]')
+    if (dropInp) dropInp.value = ds.drop.join(', ')
+  }
+  // Preserve `columns` defined on derived sources so YAML configs round-trip cleanly.
+  if (ds.columns?.length) (c as HTMLElement & { _columns?: DerivedSource['columns'] })._columns = ds.columns
 
   c.querySelectorAll('[data-k]').forEach(i => {
     i.addEventListener('input', syncFn)

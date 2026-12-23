@@ -2,7 +2,7 @@ import { inspectSource, inspectFile, refreshSource, forgetInspects } from '../ap
 import { mkEl, esc, val, wireCollapse, helpLink, docsUrl } from '../dom'
 import { readsOverHttp, cleanHeaders } from '../source-http'
 import { mutate } from '../history'
-import { META, SOURCE_SCHEMAS, EXT_FORMAT } from '../state'
+import { META, SOURCE_SCHEMAS, autoFill, EXT_FORMAT } from '../state'
 import { comboField, wireCombos, setComboOptions, ensureComboOption } from '../combo'
 import { CRS_COMBO_OPTIONS } from '../crs-list'
 import { updateSourceBadge, formatSourceProgress, PENDING_RETRY_MS } from '../schema'
@@ -146,6 +146,8 @@ function buildSourceCardMarkup(s: Partial<Source>): string {
         <label class="field grow">crs<span class="auto-chip" data-auto-crs hidden>detected</span>${comboField('data-k="crs"', s.crs ?? '', CRS_COMBO_OPTIONS, 'EPSG:4326')}</label>
         <label class="field-check"><input type="checkbox" data-k="make_valid" checked> repair invalid geometry</label>
         <label class="field-check" title="Drop Z (height) and M values on load"><input type="checkbox" data-k="force_2d"> force 2D</label>
+        <label class="field-check" data-flatten-nested style="display:none" title="Flatten nested objects inside GeoJSON properties into separate columns"><input type="checkbox" data-k="flatten_nested"> flatten nested</label>
+        <label class="field-check" data-optional-source title="Skip this local file source when missing on disk (merge sources only)"><input type="checkbox" data-k="optional"> optional</label>
       </div>
       <div class="card-warning" data-crs-warning hidden>
         <i data-lucide="alert-triangle" style="width:12px;height:12px;flex-shrink:0"></i>
@@ -246,12 +248,14 @@ export function sourceCard(
   })
 
   for (const [k, v] of Object.entries(s)) {
-    if (k === 'make_valid' || k === 'force_2d') continue
+    if (k === 'make_valid' || k === 'force_2d' || k === 'flatten_nested' || k === 'optional') continue
     const inp = c.querySelector<HTMLInputElement | HTMLSelectElement>(`[data-k="${k}"]`)
     if (inp && v != null) inp.value = String(v)
   }
   c.querySelector<HTMLInputElement>('[data-k="make_valid"]')!.checked = s.make_valid !== false
   c.querySelector<HTMLInputElement>('[data-k="force_2d"]')!.checked = s.force_2d === true
+  c.querySelector<HTMLInputElement>('[data-k="flatten_nested"]')!.checked = s.flatten_nested === true
+  c.querySelector<HTMLInputElement>('[data-k="optional"]')!.checked = s.optional === true
 
   c.querySelector<HTMLButtonElement>('.data-browse-btn')!.onclick = (e) => {
     e.stopPropagation()
@@ -619,14 +623,24 @@ function createInspectors(
             const values = d.layers.map(l => typeof l === 'string' ? l : l.value)
             layerSel.value = values.includes(current) ? current : ''
             if (format !== 'wfs' && format !== 'arcgis_rest' && !values.includes(current) && d.layers.length > 0) {
-              layerSel.value = values[0]
-              layerSel.dispatchEvent(new Event('change', { bubbles: true }))
+              const fill = () => {
+                layerSel.value = values[0]
+                layerSel.dispatchEvent(new Event('change', { bubbles: true }))
+              }
+              // Replacing a layer the config names is a change to it; filling in none isn't.
+              if (current) fill()
+              else autoFill.run(fill)
             }
           }
           if (crsInp && d.default_crs) {
             showChip(c, '[data-auto-crs]', crsInp.value !== d.default_crs)
-            crsInp.value = d.default_crs
-            crsInp.dispatchEvent(new Event('input', { bubbles: true }))
+            const crs = d.default_crs
+            const fill = () => {
+              crsInp.value = crs
+              crsInp.dispatchEvent(new Event('input', { bubbles: true }))
+            }
+            if (crsInp.value) fill()
+            else autoFill.run(fill)
           }
         } else {
           // Previously console.error only — the user saw nothing at all.
@@ -778,6 +792,8 @@ function wireFormatToggles(
     const show = fmt.value === 'json'
     c.querySelector<HTMLElement>('[data-json]')!.style.display = show ? 'block' : 'none'
     c.querySelector<HTMLElement>('[data-json-records]')!.style.display = show ? 'flex' : 'none'
+    const flatEl = c.querySelector<HTMLElement>('[data-flatten-nested]')
+    if (flatEl) flatEl.style.display = fmt.value === 'geojson' ? 'inline-flex' : 'none'
   }
   fmt.addEventListener('input', toggleJson)
   fmt.addEventListener('change', toggleJson)

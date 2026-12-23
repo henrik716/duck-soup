@@ -11,15 +11,15 @@ chain before it (tests/test_step_reads.py).
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable
 
 from . import mapping
 from .config import (
-    Aggregate, AttributeJoin, Attributes, Buffer, Centroid, CleanCoverage, Clip, CombineLines,
-    Dissolve, EliminateSlivers, Erase, Explode, ExprColumn, FillHoles, Filter, HttpLookup,
-    IntersectOverlay, LineOverlay, MakePoints, Merge, NearestNeighbor, RemoveDuplicates,
-    Simplify, SnapToGrid, SpatialJoin, SplitLines,
+    Aggregate, AttributeJoin, Attributes, Buffer, Centroid, CleanCoverage, Clip, CodeListDef,
+    CombineLines, Dissolve, EliminateSlivers, Erase, Explode, ExprColumn, FillHoles, Filter,
+    HttpLookup, IntersectOverlay, LineOverlay, MakePoints, MapItem, Merge, NearestNeighbor,
+    RemoveDuplicates, Simplify, SnapToGrid, SpatialJoin, SplitLines,
 )
 from . import http_lookup
 from .sql_util import quote_ident as _ident, quote_literal as _lit, st_transform
@@ -35,6 +35,10 @@ class StepContext:
     has_geom: bool  # whether the rows reaching this step have geometry (config.geometry_before_steps)
     base: str  # the base source's id, for error messages
     step: int = 0  # this step's number (1-based), for the tables a step reads besides `prev`
+    codelists: dict[str, CodeListDef] = field(default_factory=dict)
+    skipped_sources: frozenset[str] = frozenset()  # optional sources whose file isn't there
+    source_tags: frozenset[str] = frozenset()  # source_field columns earlier merges filled in (lower case)
+
 
 _PREDICATE_SQL = {
     "intersects": "ST_Intersects",
@@ -767,6 +771,35 @@ def combine_lines_sql(prev: str, step: CombineLines, log: Log, ctx: StepContext)
     return sql
 
 
+def apply_columns_drop(
+    source_sql: str,
+    columns: list[MapItem],
+    drop: list[str],
+    *,
+    working_crs: str,
+    has_geom: bool,
+    base: str,
+    codelists: dict[str, CodeListDef] | None = None,
+) -> str:
+    """Apply ordered column additions/replacements and drops over `source_sql` (a table name
+    or parenthesised SELECT). Shared by the `attributes` step and `derived_sources`."""
+    mapping.check_geometry_funcs(columns, has_geom, base)
+    helpers = has_geom and any(c.func in mapping.GEO4326_FUNCS for c in columns)
+    sql = f"SELECT *, NULL AS __keep FROM {source_sql}"
+    if helpers:
+        sql = mapping.with_geo_helpers(f"({sql})", working_crs)
+    for col in columns:
+        sql = f"""
+        SELECT COLUMNS(lambda c: lower(c) <> {_lit(col.to.lower())}), {mapping.map_expr(col, codelists=codelists)}
+        FROM ({sql})"""
+    hidden = [c.lower() for c in drop] + ["__keep"]
+    hidden += ["__geom4326", "__centroid4326"] if helpers else []
+    listed = ", ".join(_lit(c) for c in hidden)
+    return f"""
+        SELECT COLUMNS(lambda c: lower(c) NOT IN ({listed}))
+        FROM ({sql})"""
+
+
 def attributes_sql(prev: str, step: Attributes, log: Log, ctx: StepContext) -> str:
     """Every column of `prev`, with step.columns set in order (each one added, or replacing
     the column of that name) and step.drop removed.
@@ -779,21 +812,11 @@ def attributes_sql(prev: str, step: Attributes, log: Log, ctx: StepContext) -> s
     so that lambda never matches nothing (COLUMNS errors on an empty set), e.g. when the only
     column of a table without geometry is replaced.
     """
-    mapping.check_geometry_funcs(step.columns, ctx.has_geom, ctx.base)
-    helpers = ctx.has_geom and any(c.func in mapping.GEO4326_FUNCS for c in step.columns)
-    sql = f"SELECT *, NULL AS __keep FROM {_ident(prev)}"
-    if helpers:
-        sql = mapping.with_geo_helpers(f"({sql})", ctx.working_crs)
-    for col in step.columns:
-        sql = f"""
-        SELECT COLUMNS(lambda c: lower(c) <> {_lit(col.to.lower())}), {mapping.map_expr(col)}
-        FROM ({sql})"""
-    hidden = [c.lower() for c in step.drop] + ["__keep"]
-    hidden += ["__geom4326", "__centroid4326"] if helpers else []
-    listed = ", ".join(_lit(c) for c in hidden)
-    sql = f"""
-        SELECT COLUMNS(lambda c: lower(c) NOT IN ({listed}))
-        FROM ({sql})"""
+    sql = apply_columns_drop(
+        _ident(prev), step.columns, step.drop,
+        working_crs=ctx.working_crs, has_geom=ctx.has_geom, base=ctx.base,
+        codelists=ctx.codelists,
+    )
     parts = [f"set {', '.join(c.to for c in step.columns)}"] if step.columns else []
     parts += [f"drop {', '.join(step.drop)}"] if step.drop else []
     log(f"attributes: {'; '.join(parts) or '(nothing)'}")
@@ -971,14 +994,31 @@ def remove_duplicates_sql(prev: str, step: RemoveDuplicates, log: Log, ctx: Step
     log(f"remove_duplicates by {', '.join(compared)}")
     return sql
 
-def merge_sql(prev: str, step: Merge, log: Log, _ctx: StepContext) -> str:
-    src_view = _src(step.source)
-    sql = f"""
-    SELECT * FROM {_ident(prev)}
-    UNION ALL BY NAME
-    SELECT * FROM {src_view}
-    """
-    log(f"merge {step.source}")
+def merge_sql(prev: str, step: Merge, log: Log, ctx: StepContext) -> str:
+    active = [sid for sid in step.all_sources if sid not in ctx.skipped_sources]
+    sf = step.source_field
+    if sf:
+        def tagged(view: str, sid: str) -> str:
+            # Replaces a column of that name: UNION BY NAME refuses the same name twice.
+            return (
+                f"SELECT COLUMNS(lambda c: lower(c) <> {_lit(sf.lower())}), "
+                f"{_lit(sid)} AS {_ident(sf)} FROM {view}"
+            )
+
+        # The running rows came from the base, unless an earlier merge has already said.
+        if sf.lower() in ctx.source_tags:
+            prev_leg = f"SELECT * FROM {_ident(prev)}"
+        else:
+            prev_leg = tagged(_ident(prev), ctx.base)
+        other_legs = [tagged(_src(sid), sid) for sid in active]
+    else:
+        prev_leg = f"SELECT * FROM {_ident(prev)}"
+        other_legs = [f"SELECT * FROM {_src(sid)}" for sid in active]
+
+    sql = "\n    UNION ALL BY NAME\n    ".join([prev_leg, *other_legs])
+    skipped = [sid for sid in step.all_sources if sid in ctx.skipped_sources]
+    note = f" (skipped missing optional: {', '.join(skipped)})" if skipped else ""
+    log(f"merge {', '.join(active) or '(none)'}{note}")
     return sql
 
 
@@ -1004,7 +1044,45 @@ def make_points_sql(prev: str, step: MakePoints, log: Log, ctx: StepContext) -> 
 
 def http_lookup_sql(prev: str, step: HttpLookup, log: Log, ctx: StepContext) -> str:
     """The running rows left-joined to their responses, which Engine._http_responses put in
-    the table `http_<step>` (url, status, doc: the body when it's JSON) beforehand."""
+    the table `http_<step>` (url, status, doc: the body when it's JSON) beforehand.
+    With `match='all'`, fans out one row per element of the `records` JSON array."""
+    if step.match == "all":
+        arr = http_lookup.records_array_sql(step)
+        pulled = [
+            f"{http_lookup.item_field_sql(path)} AS {_ident(out)}"
+            for out, path in step.fields.items()
+        ]
+        if step.status_field:
+            pulled.append(f"coalesce(__http_status, 0) AS {_ident(step.status_field)}")
+        if step.rejects:
+            pulled.append("(__hit IS NOT NULL) AS __matched")
+        sql = f"""
+        WITH __base AS (
+            SELECT *, {http_lookup.request_sql(step)} AS __http_url FROM {_ident(prev)}
+        ),
+        __joined AS (
+            SELECT a.*, r.status AS __http_status,
+                   CASE
+                     WHEN r.status BETWEEN 200 AND 299
+                          AND r.doc IS NOT NULL
+                          AND json_type({arr}) = 'ARRAY'
+                          AND json_array_length({arr}) > 0
+                     THEN CAST({arr} AS JSON[])
+                     ELSE [CAST(NULL AS JSON)]
+                   END AS __hits
+            FROM __base a
+            LEFT JOIN {_ident(f"http_{ctx.step}")} r ON r.url = a.__http_url
+        ),
+        __flat AS (
+            SELECT * EXCLUDE (__hits), unnest(__hits) AS __hit
+            FROM __joined
+        )
+        SELECT * EXCLUDE (__http_url, __http_status, __hit){''.join(', ' + p for p in pulled)}
+        FROM __flat
+        """
+        log(f"http_lookup {step.url or step.url_column} (match=all)")
+        return sql
+
     pulled = [
         f"{http_lookup.field_sql(step, path)} AS {_ident(out)}" for out, path in step.fields.items()
     ]

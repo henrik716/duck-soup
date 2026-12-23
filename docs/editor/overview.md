@@ -17,11 +17,11 @@ The left side is where you **build**. The right side is where you **see** the re
 | Control | What it does |
 |---|---|
 | **version** | The badge next to the name (e.g. `v1.3.3`). Click it for the release notes. When PyPI has a newer release it reads `update to …`, and a click copies the upgrade command (see [Install](../getting-started/install.md)); run it, then restart duck soup. |
-| **load** | Opens a config saved in the project folder's `pipelines/` directory. On startup, the editor reopens the last config you used. |
+| **load** | Shows the config that's open, and opens another: see [Opening a pipeline](#opening-a-pipeline). On startup, the editor reopens the last config you used. |
 | **new** | Starts a blank config with one empty pipeline. |
 | **import** | Opens a dialog where you paste a pipeline YAML from anywhere (git, email, a colleague). It replaces what's open. |
 | **export .py** | Downloads the config as a standalone Python script that runs without the editor. See [Export as a Python script](preview-and-run.md#export-as-a-python-script). |
-| **save as** | The file name used by **save** (`pipelines/<name>.yaml`). It defaults to the config name. |
+| **save as** | The file name used by **save** (`<name>.yaml`, in the open pipeline folder). It defaults to the config name. |
 | **validate** | Re-checks the config now. The editor already validates automatically shortly after every change. |
 | **save** | Writes the YAML. The button is highlighted when you have unsaved changes, and the editor warns before you navigate away and lose them. |
 | **run** | Runs every pipeline and writes the output file. The log appears in **Run Logs**. |
@@ -29,6 +29,29 @@ The left side is where you **build**. The right side is where you **see** the re
 | **docs** | Opens these docs in a new browser tab. |
 | **☀ / ☾** | Switches the editor between dark and light mode. It follows your OS setting until you click it, and then remembers your choice. The map's basemap switches with it. |
 | **status** | Shows `valid`, `validating…`, `previewing… 42% · 8s` on a slow preview (in full at the top of the preview panel), `running…`, what a preview is waiting on (e.g. `roads: downloading… 23.4 MB`), or the first line of an error. Click it to open the **Problems** tab. |
+
+## Opening a pipeline
+
+Click the button next to **load** for the saved configs. Folders come first, with the number of
+pipelines in each; click one to see what's in it, or **open all**. Type to search every folder at
+once: each word has to be in the name or its folder, so `bird mal` finds *Birds/Mallards*.
+From the keyboard, <kbd>↑</kbd> <kbd>↓</kbd> choose, <kbd>→</kbd> <kbd>←</kbd> open and close a
+folder, <kbd>Enter</kbd> loads and <kbd>Esc</kbd> closes the panel.
+
+![The load panel with a folder of pipelines, one subfolder open](../assets/screenshots/load-panel-light.png#only-light){ .screenshot .narrow loading=lazy }
+![The load panel with a folder of pipelines, one subfolder open](../assets/screenshots/load-panel-dark.png#only-dark){ .screenshot .narrow loading=lazy }
+
+At first the panel shows the project folder's `pipelines/`. **change folder…** opens the pipelines
+of any other folder on disk, those in its subfolders included:
+
+- **save** writes to the open folder, and the button's tooltip has the full path.
+- Changing folder closes the open config (the editor asks first if it has unsaved changes) and
+  opens the one you last used in the new folder.
+- The folders you've used are listed at the bottom of the panel, to switch between them. The
+  browser remembers them, and the one that's open, for each project folder.
+- Relative paths in a pipeline (`data/…`, `output/…`) still resolve against the
+  [project folder](../getting-started/install.md#where-the-editor-keeps-your-files), wherever the
+  pipeline itself is.
 
 ## Ducks in a row: the pipeline flow
 

@@ -9,6 +9,7 @@ import yaml
 from fastapi.testclient import TestClient
 
 from duck_soup.config import Source
+from duck_soup.web import app as web_app
 from duck_soup.web.app import app
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -49,7 +50,7 @@ def test_meta_lists_formats_predicates_and_funcs(client):
 def test_list_pipelines_includes_fixtures(client):
     r = client.get("/api/pipelines")
     assert r.status_code == 200
-    names = r.json()
+    names = r.json()["names"]
     assert "test" in names
     assert "test_multi_layer" in names
 
@@ -557,3 +558,159 @@ def test_server_works_in_its_project_folder(tmp_path):
         cwd=elsewhere, env=env, capture_output=True, text=True, check=True,
     ).stdout.strip().splitlines()[-1]
     assert Path(out).resolve() == project.resolve()
+
+
+def test_web_api_subfolder_pipelines_and_traversal_guard(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(web_app, "PIPELINE_DIR", tmp_path)
+    client = TestClient(web_app.app)
+    minimal = {
+        "name": "Mallards",
+        "output": "output/Mallards.gpkg",
+        "pipelines": [{
+            "name": "Mallards",
+            "sources": [{"id": "s", "format": "csv", "uri": "data/x.csv"}],
+            "base": "s",
+            "mapping": [{"to": "a", "from": "a"}],
+            "layers": [{"layer": "L", "crs": "EPSG:25833"}],
+        }],
+    }
+    r = client.post("/api/pipelines/Birds/Mallards", json={"config": minimal})
+    assert r.status_code == 200
+    assert (tmp_path / "Birds" / "Mallards.yaml").is_file()
+
+    listed = client.get("/api/pipelines").json()
+    assert listed["names"] == ["Birds/Mallards"]
+
+    loaded = client.get("/api/pipelines/Birds/Mallards")
+    assert loaded.status_code == 200
+    assert loaded.json()["config"]["name"] == "Mallards"
+
+    # Path traversal must be rejected.
+    bad = client.get("/api/pipelines/..%2Fsecret")
+    assert bad.status_code == 400
+
+
+# ---- a pipeline folder of the user's choice --------------------------------
+
+def _minimal_config(name: str) -> dict:
+    return {
+        "name": name, "output": f"output/{name}.gpkg",
+        "pipelines": [{
+            "name": name, "sources": [{"id": "s", "format": "csv", "uri": "data/x.csv"}],
+            "base": "s", "mapping": [{"to": "a", "from": "a"}],
+            "layers": [{"layer": "L", "crs": "EPSG:25833"}],
+        }],
+    }
+
+
+@pytest.fixture()
+def folders(tmp_path, monkeypatch):
+    """(the project's pipelines/, another folder), each with a pipeline called Mallards."""
+    own, other = tmp_path / "project" / "pipelines", tmp_path / "converted"
+    (other / "Birds").mkdir(parents=True)
+    own.mkdir(parents=True)
+    monkeypatch.setattr(web_app, "PIPELINE_DIR", own)
+    (own / "Mallards.yaml").write_text(yaml.safe_dump(_minimal_config("own")), encoding="utf-8")
+    (other / "Birds" / "Mallards.yaml").write_text(
+        yaml.safe_dump(_minimal_config("other")), encoding="utf-8")
+    return own, other
+
+
+def test_pipeline_folder_lists_loads_and_saves_there(client, folders):
+    own, other = folders
+    at = {"folder": str(other)}
+    listed = client.get("/api/pipelines", params=at).json()
+    assert listed == {
+        "folder": other.resolve().as_posix(), "path": other.resolve().as_posix(),
+        "names": ["Birds/Mallards"], "truncated": False,
+    }
+    loaded = client.get("/api/pipelines/Birds/Mallards", params=at).json()
+    assert loaded["config"]["name"] == "other"
+
+    r = client.post("/api/pipelines/Rivers/Marshes", params=at, json={"config": _minimal_config("marshes")})
+    assert r.status_code == 200
+    assert (other / "Rivers" / "Marshes.yaml").is_file() and not (own / "Rivers").exists()
+    assert client.get("/api/pipelines/..%2Fproject%2Fpipelines%2FMallards", params=at).status_code == 400
+
+    # The project's own folder, picked in the file browser, is the default one.
+    assert client.get("/api/pipelines").json()["folder"] == ""
+    assert client.get("/api/pipelines", params={"folder": str(own)}).json()["folder"] == ""
+
+
+def test_pipeline_folder_that_is_gone(client, folders):
+    gone = {"folder": str(folders[1] / "nope")}
+    assert client.get("/api/pipelines", params=gone).status_code == 404
+    r = client.post("/api/pipelines/x", params=gone, json={"config": _minimal_config("x")})
+    assert r.status_code == 404 and not (folders[1] / "nope").exists()
+
+
+def test_pipeline_list_skips_hidden_folders_and_is_bounded(client, folders, monkeypatch):
+    _, other = folders
+    for hidden in (".git", "node_modules", ".cache"):
+        (other / hidden).mkdir()
+        (other / hidden / "x.yaml").write_text("a: 1", encoding="utf-8")
+    (other / "notes.md").write_text("hi", encoding="utf-8")
+    assert client.get("/api/pipelines", params={"folder": str(other)}).json()["names"] == ["Birds/Mallards"]
+
+    clock = iter(range(0, 1000, 2))  # two seconds per look at the clock
+    monkeypatch.setattr(web_app.time, "monotonic", lambda: next(clock))
+    names, truncated = web_app._pipeline_names(other)
+    assert truncated is True
+
+
+def test_run_history_per_pipeline_file(client, folders, _isolated_run_history):
+    """Same name, different files: each has its own runs, subfolders included."""
+    from datetime import datetime, timedelta, timezone
+
+    from duck_soup import history
+
+    own, other = folders
+    (own / "Birds").mkdir()
+    files = [own / "Mallards.yaml", own / "Birds" / "Mallards.yaml", other / "Birds" / "Mallards.yaml"]
+    t0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    for i, f in enumerate(files):
+        name, file = history.run_key(f, own)
+        history.record_run(
+            _isolated_run_history, name, file=file, trigger="editor", ok=True, output=str(i),
+            started=t0 + timedelta(minutes=i), finished=t0 + timedelta(minutes=i, seconds=1), log=[f"run {i}"],
+        )
+
+    def outputs(name, **params):
+        return [r["output"] for r in client.get(f"/api/runs/{name}", params=params).json()["runs"]]
+
+    assert outputs("Mallards") == ["0"]
+    assert outputs("Birds/Mallards") == ["1"]
+    assert outputs("Birds/Mallards", folder=str(other)) == ["2"]
+
+    (run,) = client.get("/api/runs/Birds/Mallards", params={"folder": str(other)}).json()["runs"]
+    full = client.get(f"/api/runs/Birds/Mallards/{run['id']}", params={"folder": str(other)}).json()
+    assert full["log"] == ["run 2"]
+
+    # The command line records under the same key, so its runs show for that file too; and, as
+    # before there were folders, for a project config with that name (a scheduled, deployed copy).
+    name, file = history.run_key(files[2], own)
+    history.record_run(
+        _isolated_run_history, name, file=file, trigger="cli", ok=True, output="cli",
+        started=t0 + timedelta(hours=1), finished=t0 + timedelta(hours=1, seconds=1),
+    )
+    assert outputs("Birds/Mallards", folder=str(other)) == ["cli", "2"]
+    assert outputs("Mallards") == ["cli", "0"]
+
+
+def test_run_from_a_pipeline_folder_is_recorded_for_that_file(client, folders, tmp_path):
+    _, other = folders
+    cfg = _test_config_dict()
+    cfg["output"] = str(tmp_path / "out.gpkg")
+    body = client.post("/api/run", json={
+        "config": cfg, "name": "Birds/Mallards", "folder": str(other)}).json()
+    assert body["ok"], body
+    there = client.get("/api/runs/Birds/Mallards", params={"folder": str(other)}).json()["runs"]
+    assert len(there) == 1 and there[0]["ok"]
+    assert client.get("/api/runs/Birds/Mallards").json()["runs"] == []
+    assert client.get("/api/runs/Mallards").json()["runs"] == []
+
+
+def test_export_script_of_a_pipeline_in_a_subfolder(client):
+    d = client.post("/api/export_script", json={
+        "config": _minimal_config("Mallards"), "name": "Birds/Mallards"}).json()
+    assert d["filename"] == "Mallards.py" and "python Mallards.py" in d["script"]

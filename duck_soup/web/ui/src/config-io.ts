@@ -2,6 +2,7 @@ import { qs } from './dom'
 import { abortInspects } from './api'
 import { pipelineCard, collectPipelineDef } from './cards/pipeline-card'
 import { METADATA_FIELDS } from './metadata'
+import { SHARED, sharedCodelists } from './state'
 import type { Config, DatasetMetadata } from './types'
 import { renderIcons } from './icons'
 
@@ -27,10 +28,11 @@ export function collectConfig(): Config {
   const metaEntries = Object.entries(metaFields).filter(([, v]) => v !== undefined)
   const metadata = metaEntries.length > 0 ? Object.fromEntries(metaEntries) as DatasetMetadata : undefined
 
-  return { name, output, metadata, pipelines }
+  return { name, output, metadata, ...sharedCodelists(), pipelines }
 }
 
 export function hydrate(cfg: Partial<Config>, syncFn: () => void): void {
+  SHARED.codelists = { ...cfg.codelists }
   const nameEl = qs<HTMLInputElement>('#cfg_name')
   const outputEl = qs<HTMLInputElement>('#cfg_output')
   if (nameEl) nameEl.value = cfg.name || ''

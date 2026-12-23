@@ -2,6 +2,7 @@ import { mkEl, refreshIcons, wireCollapse } from '../dom'
 import { comboField, wireCombos } from '../combo'
 import { CRS_COMBO_OPTIONS } from '../crs-list'
 import { mutate } from '../history'
+import { sharedCodelists } from '../state'
 import { collectPipelineDef, wireDragReorder } from './pipeline-card'
 import { mapRow, type MapRowElement } from './map-row'
 import { attachCrsFormatCheck, attachLiveValidation, renderValidationMsg } from '../validation'
@@ -86,6 +87,7 @@ export function outputLayerCard(ol: Partial<OutputLayer> = {}, syncFn: () => voi
       return {
         name: 'layer_filter_preview',
         output: 'preview.gpkg',
+        ...sharedCodelists(),
         pipelines: [{
           ...pdef,
           mapping: [{ to: '_check', expr: `CASE WHEN (${draft}) THEN 1 ELSE 0 END` }],

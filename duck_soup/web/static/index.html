@@ -17,8 +17,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
-  <script type="module" crossorigin src="/static/assets/index-DiMdoTAw.js"></script>
-  <link rel="stylesheet" crossorigin href="/static/assets/index-Cua7YeSU.css">
+  <script type="module" crossorigin src="/static/assets/index-CbzVmi91.js"></script>
+  <link rel="stylesheet" crossorigin href="/static/assets/index-J_M8IB7L.css">
 </head>
 <body>
 <div id="toast-container" class="toast-container"></div>
@@ -59,7 +59,7 @@
       </div>
     </div>
     <div class="explorer-footer">
-      <label class="explorer-filename">file
+      <label class="explorer-filename"><span id="fxFileLabel">file</span>
         <input id="fxFileName" spellcheck="false" autocomplete="off" />
       </label>
       <select id="fxFilter" aria-label="File type filter">
@@ -83,10 +83,11 @@
     <button type="button" class="ghost mini search-btn" id="paletteBtn" title="Find a step, source, column, card or action to add or open (Ctrl+K)"><i data-lucide="search" style="width:13px;height:13px"></i> search <kbd>Ctrl K</kbd></button>
   </div>
   <div class="top-right">
-    <label class="inline-field">
-      <span>load</span>
-      <select id="loadSelect" style="width:auto; min-width:150px; padding:6px 32px 6px 12px"><option value="">— config —</option></select>
-    </label>
+    <!-- Opens the pipeline picker (src/pipeline-picker.ts) -->
+    <div class="inline-field">
+      <span id="loadLabel">load</span>
+      <button type="button" class="ghost mini load-btn" id="loadBtn" aria-haspopup="dialog" aria-expanded="false" aria-labelledby="loadLabel loadBtnName"><i data-lucide="folder-open" style="width:13px;height:13px"></i><span id="loadBtnName"></span><i data-lucide="chevron-down" style="width:12px;height:12px"></i></button>
+    </div>
     <button class="ghost mini" id="newBtn"><i data-lucide="plus-circle" style="width:13px;height:13px"></i> new</button>
     <button class="ghost mini" id="pasteYamlBtn" title="Paste a pipeline YAML to import it"><i data-lucide="file-code" style="width:13px;height:13px"></i> import</button>
     <button class="ghost mini" id="exportScriptBtn" title="Export as a standalone Python script, runnable without the UI"><i data-lucide="download" style="width:13px;height:13px"></i> export .py</button>

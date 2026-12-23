@@ -46,7 +46,13 @@ export function httpLookupBodyHtml(): string {
       <label class="field grow" title="Instead of a URL template: a column holding each row's whole URL, e.g. made in an Update Attributes step. Sent as it is.">or a column with the whole URL${comboField('data-k="url_column" data-from-list="1"', '', [], '— none —')}</label>
     </div>
     <div class="row" style="margin-top:8px;align-items:flex-end">
-      <label class="field grow" title="Dot path to the list of hits in the response; the first hit is used. Empty: the whole response is the hit.">hits at (records)<input data-k="records" placeholder="results" spellcheck="false"></label>
+      <label class="field grow" title="Dot path to the list of hits in the response. Empty: the whole response is the hit.">hits at (records)<input data-k="records" placeholder="results" spellcheck="false"></label>
+      <label class="field" style="min-width:110px" title="With records set: take the first hit, or emit one row per hit">hits
+        <select data-k="match">
+          <option value="first">first hit</option>
+          <option value="all">all hits</option>
+        </select>
+      </label>
       <label class="field grow" title="Output column for the HTTP status code (0 when there was no response)">status code column (optional)<input data-k="status_field" placeholder="http_status"></label>
       <button class="mini" data-http-test title="Send the request for the first row reaching this step and show the response, to pick fields from"><i data-lucide="play" style="width:12px;height:12px"></i> test request</button>
     </div>
@@ -127,6 +133,8 @@ export function readHttpLookup(c: Element): Partial<HttpLookup> {
   const headers = readList(c, 'hheaders')
   if (Object.keys(headers).length) st.headers = headers
   if (v('records')) st.records = v('records')
+  const matchVal = c.querySelector<HTMLSelectElement>('[data-k="match"]')?.value
+  if (matchVal === 'all' && st.records) st.match = 'all'
   st.fields = readList(c, 'hfields')
   if (v('status_field')) st.status_field = v('status_field')
   const num = (k: 'max_rate' | 'concurrency' | 'timeout' | 'preview_limit') => {

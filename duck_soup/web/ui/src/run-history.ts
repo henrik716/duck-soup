@@ -44,20 +44,21 @@ function details(run: RunRecord): string {
     <div class="run-log" data-run-log><span class="log-line">loading log…</span></div>`
 }
 
-export async function renderRunHistory(container: HTMLElement, name: string): Promise<void> {
+/** `folder`: the pipeline folder `name` is in ('' for the project's own), `path` its full path. */
+export async function renderRunHistory(container: HTMLElement, name: string, folder: string, path: string): Promise<void> {
   if (!name) {
     container.innerHTML = '<p class="hint">Save the config to keep its run history. Runs from the editor and from <code>duck-soup run</code> (scheduled runs too) are recorded under <code>runs/&lt;config name&gt;/</code> in the project folder.</p>'
     return
   }
   let runs: RunRecord[]
   try {
-    runs = await fetchRuns(name)
+    runs = await fetchRuns(name, folder)
   } catch {
     container.innerHTML = '<span class="log-line bad">Couldn\'t load the run history.</span>'
     return
   }
   if (runs.length === 0) {
-    container.innerHTML = `<p class="hint">No runs of <strong>${esc(name)}</strong> yet. Runs from the editor and from <code>duck-soup run pipelines/${esc(name)}.yaml</code> (scheduled runs too) are recorded here.</p>`
+    container.innerHTML = `<p class="hint">No runs of <strong>${esc(name)}</strong> yet. Runs from the editor and from <code>duck-soup run ${esc(folder ? path : 'pipelines')}/${esc(name)}.yaml</code> (scheduled runs too) are recorded here.</p>`
     return
   }
 
@@ -78,7 +79,7 @@ export async function renderRunHistory(container: HTMLElement, name: string): Pr
       const logEl = d.querySelector<HTMLElement>('[data-run-log]')
       if (!d.open || !logEl || logEl.dataset['loaded']) return
       logEl.dataset['loaded'] = '1'
-      const full = await fetchRun(name, d.dataset['runId'] ?? '')
+      const full = await fetchRun(name, folder, d.dataset['runId'] ?? '')
       const lines = full?.log ?? []
       logEl.innerHTML = lines.length
         ? lines.map(l => `<div class="log-line">${esc(l)}</div>`).join('')

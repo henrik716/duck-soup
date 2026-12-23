@@ -67,8 +67,8 @@ def list_gdal_layers(
     return layers, default_crs
 
 
-def _layer_geometry_field(con: duckdb.DuckDBPyConnection, uri: str, layer: str | None) -> dict | None:
-    """Look up a layer's native geometry field (name + type) via ST_Read_Meta, without reading features."""
+def _layer_meta(con: duckdb.DuckDBPyConnection, uri: str, layer: str | None) -> dict | None:
+    """Look up a layer's metadata entry via ST_Read_Meta, without reading features."""
     try:
         (layers,) = con.execute(f"SELECT layers FROM ST_Read_Meta({_sql_str(uri)})").fetchone()
     except Exception:
@@ -76,9 +76,27 @@ def _layer_geometry_field(con: duckdb.DuckDBPyConnection, uri: str, layer: str |
     for lyr in layers or []:
         if layer and lyr["name"] != layer:
             continue
-        for gf in lyr["geometry_fields"]:
-            return gf
+        return lyr
     return None
+
+
+def _layer_geometry_field(con: duckdb.DuckDBPyConnection, uri: str, layer: str | None) -> dict | None:
+    """Look up a layer's native geometry field (name + type) via ST_Read_Meta, without reading features."""
+    lyr = _layer_meta(con, uri, layer)
+    if not lyr:
+        return None
+    for gf in lyr.get("geometry_fields") or []:
+        return gf
+    return None
+
+
+def _has_ogc_fid_collision(con: duckdb.DuckDBPyConnection, uri: str, layer: str | None) -> bool:
+    """True when the layer declares a regular attribute named `ogc_fid` (any case), which
+    collides with the synthetic `OGC_FID` column DuckDB spatial's ST_Read emits."""
+    lyr = _layer_meta(con, uri, layer)
+    if not lyr:
+        return False
+    return any(str(f.get("name", "")).lower() == "ogc_fid" for f in (lyr.get("fields") or []))
 
 
 def _linearize_cache_path(uri: str, layer: str | None) -> Path | None:

@@ -112,8 +112,9 @@ def _record(args, cfg, started, written, log, *, ok, output=None, error=None) ->
     from .config import dump_config_yaml
 
     root = Path(args.history_dir).resolve() if args.history_dir else history.default_root()
+    name, file = history.run_key(Path(args.pipeline), root / "pipelines")
     history.record_run(
-        root, Path(args.pipeline).stem, trigger="cli",
+        root, name, trigger="cli", file=file,
         started=started, finished=datetime.now(timezone.utc), ok=ok,
         output=output, error=error, layers=written, log=log, yaml_text=dump_config_yaml(cfg),
     )

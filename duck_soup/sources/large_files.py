@@ -72,6 +72,8 @@ def _read_via_pyogrio(
     bbox: tuple[float, float, float, float] | None,
     max_features: int | None,
     log: Callable[[str], None] | None,
+    reason: str | None = None,
+    open_options: dict[str, str] | None = None,
 ) -> str:
     """Load a layer into a DuckDB temp table via pyogrio's Arrow stream; returns the table name.
 
@@ -90,8 +92,12 @@ def _read_via_pyogrio(
     import pyogrio
 
     info = pyogrio.read_info(uri, layer=layer)
-    # A driver without a named FID column (FlatGeobuf) still gets one from ST_Read, as OGC_FID.
-    return_fids = info.get("fid_column") not in list(info.get("fields", []))
+    # A driver without a named FID column (FlatGeobuf, GeoJSON) still gets one from ST_Read
+    # as OGC_FID. Skip return_fids if that column name already exists as a regular field so
+    # DuckDB doesn't hit a duplicate-column binder error.
+    fields_lower = {str(f).lower() for f in info.get("fields", [])}
+    fid_name = info.get("fid_column") or "OGC_FID"
+    return_fids = fid_name.lower() not in fields_lower
 
     layer_bbox = None
     if bbox and info.get("crs"):
@@ -103,7 +109,9 @@ def _read_via_pyogrio(
     table = _sql_ident(f"__pyogrio_{source_id}")
     stream = f"__pyogrio_stream_{source_id}"
     limit = f" LIMIT {int(max_features)}" if max_features is not None else ""
-    kwargs = {"batch_size": min(max_features, 65536)} if max_features else {}
+    kwargs: dict = {"batch_size": min(max_features, 65536)} if max_features else {}
+    if open_options:
+        kwargs.update(open_options)
     with pyogrio.raw.open_arrow(
         uri, layer=layer, bbox=layer_bbox, return_fids=return_fids, **kwargs
     ) as (_meta, reader):
@@ -120,5 +128,5 @@ def _read_via_pyogrio(
     if geom_col and geom_col != "geom":
         con.execute(f"ALTER TABLE {table} RENAME COLUMN {_sql_ident(geom_col)} TO geom")
     if log:
-        log(f"source '{source_id}': file >= 2 GiB, read via pyogrio instead of ST_Read")
+        log(f"source '{source_id}': {reason or 'file >= 2 GiB, read via pyogrio instead of ST_Read'}")
     return table

@@ -48,6 +48,7 @@ previewed on their own:
 | To see… | Do this |
 |---|---|
 | the final output (mapping applied) | the default; or pick *pipeline output* in the map's **view** dropdown |
+| another output layer | pick it in the **view** dropdown, when the pipeline has several |
 | one source, raw | pick it in the **view** dropdown |
 | the base before any steps | the eye button in the **sources** tab |
 | the rows after a given step | the eye button on that step card |
@@ -114,11 +115,12 @@ editor is valid on the command line.
 ## Saving
 
 **save** (<kbd>Ctrl</kbd>+<kbd>S</kbd>) writes `pipelines/<save as>.yaml` in the
-[project folder](../getting-started/install.md#where-the-editor-keeps-your-files). The
+[project folder](../getting-started/install.md#where-the-editor-keeps-your-files), or
+`<save as>.yaml` in [another folder](overview.md#opening-a-pipeline) if you opened one. The
 editor asks before overwriting a *different* config that already has that name.
 
 The file is plain YAML: commit it, diff it, run it with `duck-soup run`, or load it back
-later from the **load** dropdown.
+later with **load**. Give a name with a folder (`Birds/Mallards`) to save it in a subfolder.
 
 ## Running
 
@@ -166,7 +168,9 @@ Each run is recorded as a JSON file in `runs/<config name>/` in the
 [project folder](../getting-started/install.md#where-the-editor-keeps-your-files), and the
 newest 200 runs per config are kept. Runs from the command line are recorded there too, so a
 scheduled run shows up in the editor; see [Scheduling](../scheduling.md#run-history). A config
-needs a name, so save it before its first run to keep its history.
+needs a name, so save it before its first run to keep its history. The runs of a pipeline in
+[another folder](overview.md#opening-a-pipeline) are kept in the project folder too, apart from
+those of a config of your own with the same name.
 
 ## SQL tab
 

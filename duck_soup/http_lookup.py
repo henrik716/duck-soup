@@ -111,6 +111,16 @@ def field_sql(step: HttpLookup, path: str, doc: str = "r.doc") -> str:
     return f"json_extract_string({doc}, {_lit(hit_path(step, path))})"
 
 
+def item_field_sql(path: str, item_col: str = "__hit") -> str:
+    """Extract `path` from an already-unnested JSON hit element (used when match='all')."""
+    return f"json_extract_string({item_col}, {_lit(json_path(path))})"
+
+
+def records_array_sql(step: HttpLookup, doc: str = "r.doc") -> str:
+    """SQL expression for the JSON array at `step.records`."""
+    return f"json_extract({doc}, {_lit(json_path(step.records))})"
+
+
 def hit_sql(step: HttpLookup, alias: str = "r") -> str:
     """Whether a row got a hit: a 2xx JSON response, with a first record if `records` is set."""
     ok = f"{alias}.status BETWEEN 200 AND 299 AND {alias}.doc IS NOT NULL"

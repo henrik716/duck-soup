@@ -100,6 +100,11 @@ The card also shows warnings when something looks off:
 - **Postgres**: set the uri to a connection string
   (`postgresql://user:pass@host:5432/dbname`) and pick the table.
 
+- **flatten nested** (GeoJSON): gives the objects nested inside a feature's properties columns
+  of their own (`report.year` → `report_year`).
+- **optional** (local files): leaves the source out when its file isn't there. Only for a source
+  used in a merge step.
+
 ### CSV, Excel and JSON
 
 Tabular sources get extra controls:
@@ -171,6 +176,9 @@ has:
 - **where**: optional: only the rows that match, e.g. *vibe is chill*. Pick conditions as
   *column · operator · value* rows, or write SQL with the **<>** button.
 - **buffer distance**: optional, in working-CRS units.
+- **drop columns**: optional, the columns to leave out, separated by commas. Columns can also be
+  added or changed, under `columns` in the YAML; the card keeps them. See the
+  [reference](../reference/yaml.md).
 - **repair invalid geometry**: on by default.
 
 A derived source can be used anywhere a step asks for a `source`. Use one when you want to join

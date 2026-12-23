@@ -45,8 +45,10 @@ Derived sources take their geometry from their source, so flatten that source.
 | `x_field`, `y_field` | `csv`, `xlsx`, `json` | — | Build point geometry from two numeric columns. |
 | `geom_field` | `csv`, `xlsx`, `json` | — | Build geometry from a WKT, hex-WKB or GeoJSON column. |
 | `where` | `arcgis_rest` | `1=1` | Filter evaluated by the ArcGIS server. See [ArcGIS REST](#arcgis-rest). |
-| `page_size` | `arcgis_rest`, `oapif` | `2000` | Features per request while paging. |
+| `page_size` | `arcgis_rest`, `oapif` | `2000` | Features per request while paging. A server with a lower limit of its own sends fewer at a time, and is asked for the rest. |
 | `member` | `gpkg`, `geojson`, `shp`, `flatgeobuf`, `gml`, `fgdb` | — | The dataset to read inside a `.zip`, as a path in the archive. Only needed when it holds several. See [Zipped files](#zipped-files). |
+| `flatten_nested` | `geojson` | `false` | Flatten nested JSON objects inside `properties` into separate columns (`FLATTEN_NESTED_ATTRIBUTES=YES`). |
+| `optional` | local files | `false` | Leave this source out instead of failing when its file isn't there. Only for a source used in a [`merge`](steps.md#merge) step, and not the base. |
 | `headers` | `wfs`, `oapif`, `arcgis_rest`, remote files | — | Request headers, e.g. an API key. See [Request headers](#request-headers). |
 
 Other formats ignore these keys.

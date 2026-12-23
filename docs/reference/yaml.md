@@ -63,6 +63,7 @@ pipelines:
 | `output` | path | **required** | The file every pipeline writes into. `.gpkg` writes a GeoPackage; `.parquet` or `.geoparquet` writes GeoParquet (see [GeoParquet output](#geoparquet-output)). Folders are created as needed. |
 | `overwrite` | bool | `true` | Delete the output file before writing. With `false`, layers are appended to an existing file. |
 | `metadata` | object | — | Optional dataset metadata, see below. |
+| `codelists` | mapping | `{}` | Optional named codelists shared across pipelines and layers, referenced via `codelist.ref`. See [Shared codelists](mapping.md#shared-codelists). |
 | `pipelines` | list | **required** | One or more pipelines, see below. |
 
 ### `metadata`
@@ -99,6 +100,8 @@ doesn't know stops the preview or run before anything is read.
 | `where` | SQL | — | Keep only rows where this is true. |
 | `buffer` | number | — | Buffer distance in working-CRS units. |
 | `make_valid` | bool | `true` | Repair geometry after deriving. |
+| `columns` | list | `[]` | Columns to add or overwrite on the derived source (same rules as [mapping](mapping.md)). |
+| `drop` | list | `[]` | Columns to remove from the derived source (`geom` cannot be dropped). |
 
 ### `layers`
 

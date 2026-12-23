@@ -3,6 +3,7 @@ import { esc } from './dom'
 import { openInFlowEditor, flowEditorTarget } from './flow-editor'
 import { openStepGalleryModal } from './step-gallery'
 import { renderIcons } from './icons'
+import { sourcesLabel, stepSources } from './step-sources'
 
 // The lineage diagram, titled "ducks in a row · pipeline flow" in the editor: an interactive flow drawn from the config — sources, the base, each
 // step (with its rejects as a side branch), the output layers and the shared output file.
@@ -354,12 +355,11 @@ export function updateLineageDiagram(cfg: Config, force = false): void {
     const usedSourceIds = new Set<string>()
     if (pdef.base) usedSourceIds.add(pdef.base)
     ;(pdef.steps || []).forEach(st => {
-      // split_lines' source is optional
-      if ('source' in st && st.source) {
-        usedSourceIds.add(st.source)
-        const derivedSrc = (pdef.derived_sources || []).find(ds => ds.id === st.source)
+      stepSources(st).forEach(srcId => {
+        usedSourceIds.add(srcId)
+        const derivedSrc = (pdef.derived_sources || []).find(ds => ds.id === srcId)
         if (derivedSrc) usedSourceIds.add(derivedSrc.from)
-      }
+      })
     })
     const unusedSources = (pdef.sources || []).filter(src => src.id && !usedSourceIds.has(src.id))
     if (unusedSources.length > 0) {
@@ -391,20 +391,25 @@ export function updateLineageDiagram(cfg: Config, force = false): void {
       stepCol.dataset['stepIndex'] = idx.toString()
       if (st.branch && st.branch !== 'main') stepCol.classList.add('is-branch-col')
 
-      if ('source' in st && st.source) {
-        const derivedSrc = (pdef.derived_sources || []).find(ds => ds.id === st.source)
-        const known = derivedSrc || (pdef.sources || []).some(src => src.id === st.source)
-        if (known) {
-          // A derived source is drawn under the source it's derived from.
-          if (derivedSrc && (pdef.sources || []).some(src => src.id === derivedSrc.from)) {
-            stepCol.appendChild(sourceNode(pIdx, derivedSrc.from, formatOf(derivedSrc.from)))
-          }
-          stepCol.appendChild(sourceNode(pIdx, st.source, formatOf(st.source), derivedSrc ? 'is-derived' : ''))
-        }
+      const drawn = new Set<string>()
+      const drawSource = (id: string, cls = '') => {
+        if (drawn.has(id)) return
+        drawn.add(id)
+        stepCol.appendChild(sourceNode(pIdx, id, formatOf(id), cls))
       }
+      stepSources(st).forEach(srcId => {
+        const derivedSrc = (pdef.derived_sources || []).find(ds => ds.id === srcId)
+        if (derivedSrc) {
+          // A derived source is drawn under the source it's derived from.
+          if ((pdef.sources || []).some(src => src.id === derivedSrc.from)) drawSource(derivedSrc.from)
+          drawSource(srcId, 'is-derived')
+        } else if ((pdef.sources || []).some(src => src.id === srcId)) {
+          drawSource(srcId)
+        }
+      })
 
       const spatial = SPATIAL_STEPS.has(st.type)
-      const label = 'source' in st ? st.source : (st.type === 'snapshot' ? st.id : st.type)
+      const label = sourcesLabel(stepSources(st)) || (st.type === 'snapshot' ? st.id : st.type)
       const node = makeNode(
         `lineage-step-node ${spatial ? 'is-spatial' : 'is-attribute'}`, `p${pIdx}::step::${idx}`,
         STEP_ICON[st.type] ?? 'link', spatial ? 'var(--spatial)' : 'var(--accent)', label || st.type,
@@ -592,18 +597,26 @@ function drawPaths(outer: HTMLElement, cfg: Config): void {
     targetEl: HTMLElement,
     color: string,
     markerId: string,
-    direction: 'horizontal' | 'vertical' | 'up',
+    direction: 'horizontal' | 'vertical' | 'around' | 'up',
     opts: EdgeOpts = {},
   ) => {
     const from = getCoords(srcEl)
     const to = getCoords(targetEl)
 
     let x1, y1, x2, y2, d
+    let mid: { x: number; y: number } | null = null
     if (direction === 'vertical') {
       x1 = from.x; y1 = from.bottom
       x2 = to.x; y2 = to.top - 3 // adjusted for arrow marker
       const controlDist = Math.max(10, (y2 - y1) * 0.4)
       d = `M ${x1} ${y1} C ${x1} ${y1 + controlDist}, ${x2} ${y2 - controlDist}, ${x2} ${y2}`
+    } else if (direction === 'around') {
+      // Down the left side, past the nodes in between.
+      x1 = from.left; y1 = from.y
+      x2 = to.left + 10; y2 = to.top - 3
+      const bow = Math.min(x1, x2) - 26
+      d = `M ${x1} ${y1} C ${bow} ${y1}, ${bow} ${y2 - 16}, ${x2} ${y2}`
+      mid = { x: (x1 + 6 * bow + x2) / 8, y: (4 * y1 + 3 * (y2 - 16) + y2) / 8 }
     } else if (direction === 'up') {
       x1 = from.x; y1 = from.top
       x2 = to.x; y2 = to.bottom + 3
@@ -628,8 +641,8 @@ function drawPaths(outer: HTMLElement, cfg: Config): void {
     // layers — whose midpoint can land among other nodes: there, just before its target,
     // where the curve has already levelled out at the target's height.
     const long = direction === 'horizontal' && x2 - x1 > 160
-    ctl.style.left = `${long ? x2 - 40 : (x1 + x2) / 2}px`
-    ctl.style.top = `${long ? y2 : (y1 + y2) / 2}px`
+    ctl.style.left = `${mid ? mid.x : long ? x2 - 40 : (x1 + x2) / 2}px`
+    ctl.style.top = `${mid ? mid.y : long ? y2 : (y1 + y2) / 2}px`
     ctl.dataset['source'] = source
     ctl.dataset['target'] = target
     if (opts.count !== undefined) {
@@ -689,16 +702,21 @@ function drawPaths(outer: HTMLElement, cfg: Config): void {
     // Step sources -> step nodes, and parent -> derived source (vertical, same column)
     steps.forEach((st, idx) => {
       const stepEl = node(`p${pIdx}::step::${idx}`)
-      if (!stepEl || !('source' in st) || !st.source) return
+      if (!stepEl) return
       const col = stepEl.closest('.lineage-column')
-      const stepSrcEl = srcNodeIn(st.source, col)
-      if (stepSrcEl) {
-        const spatial = SPATIAL_STEPS.has(st.type)
-        connect(stepSrcEl, stepEl, spatial ? 'var(--spatial)' : 'var(--accent)', spatial ? 'arrow-spatial' : 'arrow-accent', 'vertical', countOf(`p${pIdx}::src::${st.source}`))
-      }
-      const ds = (pdef.derived_sources || []).find(d => d.id === st.source)
-      const parentEl = ds ? srcNodeIn(ds.from, col) : null
-      if (ds && parentEl && stepSrcEl) connect(parentEl, stepSrcEl, 'var(--accent)', 'arrow-accent', 'vertical', countOf(`p${pIdx}::src::${ds.from}`))
+      // A merge can have several sources above it: a line straight down from one of the upper
+      // ones would run through those below, as if they were a chain.
+      const down = (from: HTMLElement, to: HTMLElement) => from.nextElementSibling === to ? 'vertical' : 'around'
+      stepSources(st).forEach(srcId => {
+        const stepSrcEl = srcNodeIn(srcId, col)
+        if (stepSrcEl) {
+          const spatial = SPATIAL_STEPS.has(st.type)
+          connect(stepSrcEl, stepEl, spatial ? 'var(--spatial)' : 'var(--accent)', spatial ? 'arrow-spatial' : 'arrow-accent', down(stepSrcEl, stepEl), countOf(`p${pIdx}::src::${srcId}`))
+        }
+        const ds = (pdef.derived_sources || []).find(d => d.id === srcId)
+        const parentEl = ds ? srcNodeIn(ds.from, col) : null
+        if (ds && parentEl && stepSrcEl) connect(parentEl, stepSrcEl, 'var(--accent)', 'arrow-accent', down(parentEl, stepSrcEl), countOf(`p${pIdx}::src::${ds.from}`))
+      })
     })
 
     // Branch-aware horizontal pipeline flow
@@ -719,9 +737,11 @@ function drawPaths(outer: HTMLElement, cfg: Config): void {
         else connect(input, stepEl, spatial ? 'var(--spatial)' : 'var(--accent)', spatial ? 'arrow-spatial' : 'arrow-accent', 'horizontal', opts)
       }
       if (st.type === 'merge') {
-        // The merged branch's second input: no "+" (which of the two would it go on?).
-        const merged = branchLatest.get(st.source)
-        if (merged) connect(merged, stepEl, 'var(--accent)', 'arrow-accent', 'horizontal', countOf(merged.dataset['node'] ?? ''))
+        // The merged branch's additional inputs: no "+" (which of the inputs would it go on?).
+        stepSources(st).forEach(srcId => {
+          const merged = branchLatest.get(srcId)
+          if (merged) connect(merged, stepEl, 'var(--accent)', 'arrow-accent', 'horizontal', countOf(merged.dataset['node'] ?? ''))
+        })
       }
       branchLatest.set(branchName, stepEl)
       if (st.type === 'snapshot') branchLatest.set(st.id, stepEl)

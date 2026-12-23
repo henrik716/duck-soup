@@ -8,23 +8,25 @@ import threading
 import time
 from pathlib import Path
 
+from typing import Callable
+
 import requests
 
 from ..config import Source
-from ..http_headers import request_headers
+from ..http_headers import http_get_with_retry, request_headers
 
-# Short-lived in-memory cache for fetch_oapif, keyed by (root url, collection, bbox,
-# page_size). The web editor's schema-inspection sample and its live preview are two
-# independent network round trips against the same collection fired moments apart
-# (selecting a collection triggers a sample fetch, which immediately triggers a preview
-# fetch), and every further edit/pan re-previews again — each of those would otherwise
-# re-page the OAPIF server from scratch even though nothing upstream changed. Entry value
-# is (written_at, features fetched so far, whether paging ran to completion i.e. no more
-# `next` link) so a later call needing fewer rows (or the same/fewer) can be served
-# straight from memory instead of hitting the network again.
+# Short-lived in-memory caches for fetch_oapif and fetch_arcgis_rest, keyed by request parameters.
+# The web editor's schema-inspection sample and its live preview are two independent network round
+# trips against the same collection fired moments apart, and every further edit/pan re-previews
+# again. Entry value is (written_at, features fetched so far, whether paging ran to completion)
+# so a later call needing fewer rows (or the same/fewer) can be served straight from memory.
 _OAPIF_FETCH_CACHE: dict[tuple, tuple[float, list[dict], bool]] = {}
 _OAPIF_CACHE_LOCK = threading.Lock()
 _OAPIF_CACHE_TTL = 20.0  # seconds
+
+_ARCGIS_FETCH_CACHE: dict[tuple, tuple[float, list[dict], bool]] = {}
+_ARCGIS_CACHE_LOCK = threading.Lock()
+_ARCGIS_CACHE_TTL = 20.0  # seconds
 
 OAPIF_ITEMS_ACCEPT = "application/geo+json, application/json;q=0.9"
 
@@ -32,13 +34,18 @@ OAPIF_ITEMS_ACCEPT = "application/geo+json, application/json;q=0.9"
 _EXCEPTION_REPORT = re.compile(rb"<(?:\w+:)?(?:Service)?ExceptionReport\b")
 
 
-def fetch_wfs(src: Source, workdir: Path) -> str:
+def fetch_wfs(
+    src: Source,
+    workdir: Path,
+    max_features: int | None = None,
+    log: Callable[[str], None] | None = None,
+) -> str:
     """Fetch a WFS typename via GetFeature (GML) and write a temp .gml file.
 
-    WFS returns GML/XML. Fetches all features in a single request and lets
-    GDAL/ST_Read parse the GML file. For very large layers consider the
-    'oapif' format instead (see fetch_oapif), which paginates and natively
-    returns GeoJSON.
+    WFS returns GML/XML. Fetches all features in a single request (or up to `max_features`
+    using COUNT in WFS 2.0 / MAXFEATURES in WFS 1.x when set) and lets GDAL/ST_Read parse
+    the GML file. For very large layers consider the 'oapif' format instead (see
+    fetch_oapif), which paginates and natively returns GeoJSON.
 
     Without an explicit SRSNAME, a WFS server picks its own default response CRS —
     which may not match `src.crs` (the CRS engine.py's reprojection assumes the fetched
@@ -65,13 +72,13 @@ def fetch_wfs(src: Source, workdir: Path) -> str:
     asked = next((v.strip() for k, v in query if k.lower() == "version" and v.strip()), None)
     qs_base = [(k, v) for k, v in query
                if k.lower() not in ("request", "service", "version", "typenames", "typename",
-                                    "count", "startindex", "outputformat", "srsname")]
+                                    "count", "maxfeatures", "startindex", "outputformat", "srsname")]
 
     problems: list[str] = []
     for version in [asked] if asked else ["2.0.0", "1.1.0"]:
-        params = qs_base + _wfs_getfeature_params(version, src.layer or "", src.crs)
+        params = qs_base + _wfs_getfeature_params(version, src.layer or "", src.crs, max_features)
         url = p._replace(query=urlencode(params)).geturl()
-        resp = requests.get(url, headers=request_headers(src.headers), timeout=300)
+        resp = http_get_with_retry(url, headers=request_headers(src.headers), timeout=300, log=log)
         problem = _wfs_rejection(resp)
         if problem is None:
             out_path = workdir / f"{src.id}.gml"
@@ -83,18 +90,23 @@ def fetch_wfs(src: Source, workdir: Path) -> str:
     raise RuntimeError(f"The WFS server refused GetFeature for '{src.layer}': " + "; ".join(problems))
 
 
-def _wfs_getfeature_params(version: str, layer: str, crs: str | None) -> list[tuple[str, str]]:
-    """GetFeature's query parameters in `version`'s spelling: 2.0 says TYPENAMES, 1.x
-    TYPENAME; 1.0.0 knows only `EPSG:code` SRS names, later versions the URN form."""
+def _wfs_getfeature_params(
+    version: str, layer: str, crs: str | None, max_features: int | None = None,
+) -> list[tuple[str, str]]:
+    """GetFeature's query parameters in `version`'s spelling: 2.0 says TYPENAMES/COUNT, 1.x
+    TYPENAME/MAXFEATURES; 1.0.0 knows only `EPSG:code` SRS names, later versions the URN form."""
+    is_v2 = version.startswith("2")
     params = [
         ("SERVICE", "WFS"), ("VERSION", version), ("REQUEST", "GetFeature"),
-        ("TYPENAMES" if version.startswith("2") else "TYPENAME", layer),
+        ("TYPENAMES" if is_v2 else "TYPENAME", layer),
     ]
     if crs:
         authority, code = crs.split(":", 1)
         srs = (f"{authority.upper()}:{code}" if version == "1.0.0"
                else f"urn:ogc:def:crs:{authority.upper()}::{code}")
         params.append(("SRSNAME", srs))
+    if max_features is not None:
+        params.append(("COUNT" if is_v2 else "MAXFEATURES", str(int(max_features))))
     return params
 
 
@@ -111,7 +123,35 @@ def _wfs_rejection(resp: requests.Response) -> str | None:
     return f"{status}: {detail[:300]}" if detail else status
 
 
-def fetch_arcgis_rest(src: Source, workdir: Path, sample: bool = False) -> str:
+def _arcgis_has_more(payload: dict) -> bool | None:
+    """A query response's `exceededTransferLimit` (there are more features than were sent), at
+    the top level or, from some versions, under `properties`; None when it isn't there."""
+    for holder in (payload, payload.get("properties") or {}):
+        if (flag := holder.get("exceededTransferLimit")) is not None:
+            return bool(flag)
+    return None
+
+
+def _arcgis_error(src: Source, error: object, fetched: int) -> str:
+    """An ArcGIS error payload ({code, message, details}) in one line."""
+    if isinstance(error, dict):
+        parts = [str(error.get("message") or ""), *map(str, error.get("details") or [])]
+        text = "; ".join(p for p in parts if p) or "no message"
+        text = f"{text} (code {error['code']})" if error.get("code") else text
+    else:
+        text = str(error)
+    after = f" after {fetched} features" if fetched else ""
+    return f"source '{src.id}': the ArcGIS server answered with an error{after}: {text}"
+
+
+def fetch_arcgis_rest(
+    src: Source,
+    workdir: Path,
+    bbox: tuple[float, float, float, float] | None = None,
+    sample: bool = False,
+    max_features: int | None = None,
+    log: Callable[[str], None] | None = None,
+) -> str:
     """Page through an ArcGIS REST query endpoint and write a GeoJSON file.
 
     `src.uri` is normally the service root, e.g.
@@ -120,40 +160,90 @@ def fetch_arcgis_rest(src: Source, workdir: Path, sample: bool = False) -> str:
     the full layer endpoint (.../MapServer/0) with `layer` left unset.
     Returns the path to the written GeoJSON file (CRS is forced to EPSG:4326).
 
-    `sample`, if true, returns after the first page — for callers that just
-    need a representative page of features (e.g. schema inspection), not the
-    whole layer. Without it, a layer with more rows than fit on one page can
-    make something as cheap as a schema preview take as long as a full run.
+    `bbox` (west, south, east, north in WGS84) is pushed down as an ArcGIS envelope
+    spatial filter. `sample` returns after the first page. `max_features` caps the per-page
+    request size and stops paging once that many features have been collected.
+
+    A server never sends more than its own `maxRecordCount` features (often 1000), however
+    many `page_size` asks for, and says there are more with `exceededTransferLimit`. So a
+    page shorter than asked for is only the last one when the server doesn't say so.
     """
     root = src.uri.rstrip("/")
     base_url = f"{root}/{src.layer}" if src.layer else root
     query_url = base_url + "/query"
     out_path = workdir / f"{src.id}.geojson"
 
+    needed = None if (max_features is None and not sample) else (max_features or src.page_size)
+    cache_key = (base_url, src.where, bbox, src.page_size, tuple(sorted(src.headers.items())))
+    now = time.time()
+    with _ARCGIS_CACHE_LOCK:
+        cached = _ARCGIS_FETCH_CACHE.get(cache_key)
+        if cached and now - cached[0] < _ARCGIS_CACHE_TTL:
+            _cached_at, cached_features, complete = cached
+            if complete or (needed is not None and len(cached_features) >= needed):
+                sliced = cached_features if needed is None else cached_features[:needed]
+                out_path.write_text(
+                    json.dumps({"type": "FeatureCollection", "features": sliced}), encoding="utf-8"
+                )
+                return str(out_path)
+
     features: list[dict] = []
     offset = 0
+    complete = False
     while True:
-        params = {
+        req_count = src.page_size
+        if max_features is not None:
+            remaining = max_features - len(features)
+            if remaining <= 0:
+                break
+            req_count = min(src.page_size, remaining)
+        params: dict = {
             "where": src.where,
             "outFields": "*",
             "f": "geojson",
             "outSR": 4326,
             "resultOffset": offset,
-            "resultRecordCount": src.page_size,
+            "resultRecordCount": req_count,
             "returnGeometry": "true",
         }
-        resp = requests.get(query_url, params=params, headers=request_headers(src.headers), timeout=120)
+        if bbox:
+            west, south, east, north = bbox
+            params.update({
+                "geometry": f"{west},{south},{east},{north}",
+                "geometryType": "esriGeometryEnvelope",
+                "inSR": 4326,
+                "spatialRel": "esriSpatialRelIntersects",
+            })
+        resp = http_get_with_retry(
+            query_url, params=params, headers=request_headers(src.headers), timeout=120, log=log,
+        )
         resp.raise_for_status()
         payload = resp.json()
+        # ArcGIS reports errors with HTTP 200. Read as an empty page, one would end the
+        # paging as if every feature had been read.
+        if error := payload.get("error"):
+            raise RuntimeError(_arcgis_error(src, error, len(features)))
         batch = payload.get("features", [])
+        if batch and batch == features[-len(batch):]:
+            raise RuntimeError(
+                f"source '{src.id}': the ArcGIS server sent the same {len(batch)} features again "
+                f"when asked for the ones after them, so it can't be read past the first "
+                f"{len(features)}. Narrow the source down with 'where'"
+            )
         features.extend(batch)
-        if sample:
+        more = _arcgis_has_more(payload)
+        if not batch or more is False or (more is None and len(batch) < req_count):
+            complete = True
             break
-        if len(batch) < src.page_size or payload.get("exceededTransferLimit") is False:
-            break
-        if not batch:
+        if sample or (max_features is not None and len(features) >= max_features):
             break
         offset += len(batch)
+
+    with _ARCGIS_CACHE_LOCK:
+        for k, v in list(_ARCGIS_FETCH_CACHE.items()):
+            if now - v[0] >= _ARCGIS_CACHE_TTL:
+                del _ARCGIS_FETCH_CACHE[k]
+        _ARCGIS_FETCH_CACHE[cache_key] = (now, features, complete)
 
     fc = {"type": "FeatureCollection", "features": features}
     out_path.write_text(json.dumps(fc), encoding="utf-8")
@@ -166,6 +256,7 @@ def fetch_oapif(
     bbox: tuple[float, float, float, float] | None = None,
     sample: bool = False,
     max_features: int | None = None,
+    log: Callable[[str], None] | None = None,
 ) -> str:
     """Page through an OGC API - Features collection's /items endpoint and write a GeoJSON file.
 
@@ -208,7 +299,8 @@ def fetch_oapif(
                 return str(out_path)
 
     url = f"{root}/collections/{src.layer}/items"
-    params: dict | None = {"limit": src.page_size}
+    page_limit = min(src.page_size, max_features) if max_features is not None else src.page_size
+    params: dict | None = {"limit": page_limit}
     if bbox:
         west, south, east, north = bbox
         params["bbox"] = f"{west},{south},{east},{north}"
@@ -223,7 +315,9 @@ def fetch_oapif(
     complete = False
     with requests.Session() as session:
         while url:
-            resp = session.get(url, params=params, headers=headers, timeout=120)
+            resp = http_get_with_retry(
+                url, session=session, params=params, headers=headers, timeout=120, log=log,
+            )
             resp.raise_for_status()
             payload = resp.json()
             features.extend(payload.get("features", []))

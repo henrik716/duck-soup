@@ -13,6 +13,7 @@ from duck_soup.config import (
     CodeList,
     Config,
     MapItem,
+    Merge,
     Source,
     load_config,
     load_config_dict,
@@ -384,3 +385,45 @@ def test_json_geometry_fields_allowed_and_imply_geometry():
     src = Source(id="a", format="json", uri="x.json", x_field="lon", y_field="lat")
     assert src.has_geometry
     assert Source(id="b", format="json", uri="x.json").has_geometry is False
+
+
+def test_shared_codelist_unknown_ref_rejected():
+    with pytest.raises(ValidationError, match="unknown shared codelist"):
+        load_config_dict({
+            "name": "bad",
+            "output": "out.gpkg",
+            "pipelines": [{
+                "name": "p",
+                "sources": [{"id": "s", "format": "csv", "uri": "a.csv"}],
+                "base": "s",
+                "mapping": [{"to": "x", "codelist": {"source": "a", "ref": "missing"}}],
+                "layers": [{"layer": "l", "crs": "EPSG:25833"}],
+            }],
+        })
+
+
+def test_legacy_shorthand_keeps_shared_codelists():
+    cfg = load_config_dict({
+        "name": "t",
+        "codelists": {"kinds": {"cases": [{"match": "a", "value": "A"}]}},
+        "sources": [{"id": "s", "format": "csv", "uri": "a.csv"}],
+        "base": "s",
+        "mapping": [{"to": "x", "codelist": {"source": "a", "ref": "kinds"}}],
+        "output": {"path": "out.gpkg", "layer": "l", "crs": "EPSG:25833"},
+    })
+    assert list(cfg.codelists) == ["kinds"]
+
+
+@pytest.mark.parametrize("fields", [{}, {"src": "b"}, {"sources": []}, {"source": None}])
+def test_merge_without_a_source_rejected(fields):
+    # A misspelled key would otherwise merge nothing and leave the rows out without a word.
+    with pytest.raises(ValidationError, match="set 'source'"):
+        Merge(**fields)
+
+
+def test_merge_takes_one_source_or_several():
+    assert Merge(source="b").all_sources == ["b"]
+    assert Merge(source="", sources=["b", " ", "c"]).all_sources == ["b", "c"]
+    assert Merge(source="").all_sources == []  # not picked yet, in the editor
+    with pytest.raises(ValidationError, match="not both"):
+        Merge(source="b", sources=["c"])

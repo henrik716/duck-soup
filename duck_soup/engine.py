@@ -39,10 +39,10 @@ import duckdb
 from . import sources as src_readers
 from . import http_lookup, mapping, steps
 from .config import (
-    Attributes, Buffer, CleanCoverage, CombineLines, Config, Dissolve, EliminateSlivers,
-    FillHoles, HttpLookup, MakePoints, NearestNeighbor, OutputLayer, geometry_before_steps,
-    PipelineDef, Simplify, Snapshot, SnapToGrid, SplitLines, NUMERIC_AGGREGATE_HOWS, is_parquet_path,
-    reject_layer_names,
+    Attributes, Buffer, CleanCoverage, CodeListDef, CombineLines, Config, Dissolve,
+    EliminateSlivers, FillHoles, HttpLookup, MakePoints, Merge, NearestNeighbor, OutputLayer,
+    geometry_before_steps, PipelineDef, Simplify, Snapshot, SnapToGrid, SplitLines,
+    NUMERIC_AGGREGATE_HOWS, is_parquet_path, reject_layer_names,
 )
 from .derive import DUCKDB_LOCK, init_duckdb
 from .output import (
@@ -68,6 +68,8 @@ class MappingError(ValueError):
         detail = str(error).splitlines()[0].strip()
         if isinstance(item, str):
             name, kind = item, "column"
+        elif isinstance(item, OutputLayer):
+            name, kind = item.layer, "filter"
         elif getattr(item, "how", None) is not None:  # an aggregate without SQL
             name, kind = item.to, item.how
         else:
@@ -133,6 +135,7 @@ class Engine:
         parquet_multi: bool | None = None,
         pipeline_index: int = 0,
         http: str = "fetch",
+        codelists: dict[str, CodeListDef] | None = None,
     ):
         """`parquet_multi` says whether a GeoParquet output gets one file per layer
         (see parquet_layer_path). run_config sets it from the layer count across *all*
@@ -149,12 +152,15 @@ class Engine:
         self.log = log or (lambda m: None)
         self.parquet_multi = parquet_multi
         self.http = http
+        self.codelists: dict[str, CodeListDef] = dict(codelists or {})
         self._workdir: Path | None = None
         # Filled by _prepare: every view it created, in order (see _emit), and the view
         # holding each step's output and rejects, keyed by 1-based step number.
         self.plan: list[dict] = []
         self.step_views: dict[int, str] = {}
         self.reject_views: dict[int, str] = {}
+        # Optional local sources that were missing on disk during _create_source_views.
+        self._skipped_sources: set[str] = set()
         # Each step view's input view and step number, to follow a column back up the
         # chain (see _missing_column).
         self._step_inputs: dict[str, tuple[str, int]] = {}
@@ -205,6 +211,10 @@ class Engine:
         max_features: int | None = None,
     ) -> None:
         for s in self.p.sources:
+            if con is not None and s.optional and not Path(s.uri).exists():
+                self.log(f"source '{s.id}' ({s.uri}) not found (optional); skipping")
+                self._skipped_sources.add(s.id)
+                continue
             if con is None:
                 read = self._plan_read_expr(s)
             else:
@@ -250,7 +260,8 @@ class Engine:
         for ds in self.p.derived_sources:
             from_view = _ident(f"src_{ds.from_}")
             where_clause = f"WHERE {ds.where}" if ds.where else ""
-            if self._resolve_has_geometry(ds.from_):
+            has_geom = self._resolve_has_geometry(ds.from_)
+            if has_geom:
                 geom = "geom"
                 if ds.buffer is not None:
                     geom = f"ST_Buffer({geom}, {ds.buffer})"
@@ -259,6 +270,12 @@ class Engine:
                 select = f"SELECT * EXCLUDE (geom), {geom} AS geom FROM {from_view} {where_clause}"
             else:
                 select = f"SELECT * FROM {from_view} {where_clause}"
+            if ds.columns or ds.drop:
+                select = steps.apply_columns_drop(
+                    f"({select})", ds.columns, ds.drop,
+                    working_crs=self.working_crs, has_geom=has_geom, base=ds.from_,
+                    codelists=self.codelists,
+                )
             self.log(f"derived_source '{ds.id}' <- {ds.from_}")
             self._emit(
                 con, f"src_{ds.id}", select, "derived",
@@ -280,11 +297,14 @@ class Engine:
             id=name, step=step, title=f"branch '{name}' after step {step}",
         )
 
-    def _emit_step(self, con: duckdb.DuckDBPyConnection | None, step, i: int, select: str, view: str) -> None:
+    def _emit_step(
+        self, con: duckdb.DuckDBPyConnection | None, step, i: int, select: str, view: str,
+        table: bool = False,
+    ) -> None:
         """Create step `i`'s view; with `rejects`, split it into passed and rejected rows."""
         title = f"step {i}: {step.type}"
         if not getattr(step, "rejects", None):
-            self._emit(con, view, select, "step", step=i, title=title)
+            self._emit(con, view, select, "step", table=table, step=i, title=title)
             return
         split = f"{view}__split"
         self._emit(con, split, select, "split", step=i, title=f"{title} (passed and rejected rows)")
@@ -313,6 +333,9 @@ class Engine:
         of the snapshot) shows that step's output rather than the untouched main chain.
         """
         chains: dict[str, str] = {self._MAIN_BRANCH: prev}
+        merge_depth: dict[str, int] = {self._MAIN_BRANCH: 0}
+        # The source_field columns earlier merges filled in on each branch, lower-cased.
+        source_tags: dict[str, frozenset[str]] = {self._MAIN_BRANCH: frozenset()}
         last_branch = self._MAIN_BRANCH
 
         for i, step in enumerate(self.p.steps, start=1):
@@ -337,8 +360,11 @@ class Engine:
                         title=f"step {i}: snapshot '{step.id}' (stored once, read again later)",
                     )
                     chains[source_branch] = view
+                    merge_depth[source_branch] = 0
                     self._sync_branch_view(con, chains, source_branch, i)
                 chains[step.id] = chains[source_branch]
+                merge_depth[step.id] = merge_depth.get(source_branch, 0)
+                source_tags[step.id] = source_tags.get(source_branch, frozenset())
                 self._sync_branch_view(con, chains, step.id, i)
                 self.step_views[i] = chains[step.id]
                 self.log(f"step {i}: snapshot '{step.id}' <- {source_branch}")
@@ -352,7 +378,19 @@ class Engine:
                 raise ValueError(f"unknown step type: {step}")
             if isinstance(step, HttpLookup):
                 cur = self._http_responses(con, i, step, cur)
-            sql = build(cur, step, lambda m, i=i: self.log(f"step {i}: {m}"), self._step_context(i))
+            if con is not None and isinstance(step, Merge) and not step.all_sources:
+                raise ValueError("\n".join([
+                    f"step {i} (merge) has no source to merge",
+                    f"pipelines.{self.pipeline_index}.steps.{i - 1}.source",
+                    "  pick the source whose rows to add, or remove the step",
+                ]))
+            tags = source_tags.get(target, frozenset())
+            sql = build(
+                cur, step, lambda m, i=i: self.log(f"step {i}: {m}"),
+                self._step_context(i, source_tags=tags),
+            )
+            if isinstance(step, Merge) and step.source_field:
+                source_tags[target] = tags | {step.source_field.lower()}
             if con is not None and getattr(step, "match", None) == "summarize":
                 self._check_aggregate_columns(
                     con, i, [(f"fields.{out}", agg) for out, agg in step.fields.items()],
@@ -362,7 +400,16 @@ class Engine:
                 self._check_step(con, i, step, cur)
             new_view = f"step_{i}"
             self._step_inputs[new_view] = (chains[target], i)
-            self._emit_step(con, step, i, sql, new_view)
+            # Deeply nested UNION ALL BY NAME views over wide nested JSON structs blow up
+            # DuckDB's binder/optimizer memory in preview mode (even when interleaved with
+            # attributes/filter steps); materialize a TEMP TABLE every 4 merges on a branch.
+            materialize_merge = False
+            if isinstance(step, Merge):
+                merge_depth[target] = merge_depth.get(target, 0) + 1
+                if not self._materialize and merge_depth[target] >= 4:
+                    materialize_merge = True
+                    merge_depth[target] = 0
+            self._emit_step(con, step, i, sql, new_view, table=materialize_merge)
             chains[target] = new_view
             self.step_views[i] = new_view
             self._sync_branch_view(con, chains, target, i)
@@ -370,12 +417,15 @@ class Engine:
 
         return chains[last_branch if limit_steps is not None else self._MAIN_BRANCH]
 
-    def _step_context(self, i: int) -> steps.StepContext:
+    def _step_context(self, i: int, source_tags: frozenset[str] = frozenset()) -> steps.StepContext:
         return steps.StepContext(
             working_crs=self.working_crs,
             has_geom=self._geom_before(i),
             base=self.p.base,
             step=i,
+            codelists=self.codelists,
+            skipped_sources=frozenset(self._skipped_sources),
+            source_tags=source_tags,
         )
 
     def _geom_before(self, i: int) -> bool:
@@ -521,12 +571,25 @@ class Engine:
 
     # -- mapping ------------------------------------------------------------
     def _check_mapping(self, con: duckdb.DuckDBPyConnection, prev: str, layer: OutputLayer) -> None:
-        """Plan (not run) the SELECT written for `layer`; if a mapping item doesn't parse or
-        refers to a column that isn't there, raise MappingError naming that item.
+        """Plan (not run) the SELECT written for `layer`; if `layer.filter` or a mapping item
+        doesn't parse or refers to a column that isn't there, raise MappingError naming that
+        field or item.
 
         Otherwise such an error only names generated SQL ("syntax error at or near AS", for an
         expr missing its closing bracket) and not the mapping row, and a run reports it only
         after computing every step. Planning is cheap: nothing is read or computed."""
+        layer_idx = self.p.layers.index(layer) if layer in self.p.layers else 0
+        if layer.filter:
+            try:
+                con.execute(f"DESCRIBE SELECT 1 FROM {_ident(prev)} WHERE ({layer.filter})")
+            except (duckdb.ParserException, duckdb.BinderException) as e:
+                error = self._explain_binder_error(
+                    con, e, prev, layer, "after the last step",
+                )
+                raise MappingError(
+                    f"pipelines.{self.pipeline_index}.layers.{layer_idx}.filter",
+                    layer, error, label=f"layer '{layer.layer}' filter",
+                )
         try:
             con.execute(f"DESCRIBE {self._final_select(prev, layer)}")
             return
@@ -534,7 +597,6 @@ class Engine:
             failure = whole
         own = bool(layer.mapping)
         items = layer.mapping if own else self.p.mapping
-        layer_idx = self.p.layers.index(layer) if own and layer in self.p.layers else 0
         for j, item in enumerate(items):
             try:
                 con.execute(f"DESCRIBE {self._final_select(prev, layer.model_copy(update={'mapping': [item]}))}")
@@ -604,6 +666,7 @@ class Engine:
             working_crs=self.working_crs,
             has_geom=self.p.has_geometry if has_geom is None else has_geom,
             base=self.p.base,
+            codelists=self.codelists,
         )
 
     def _check_crs_known(self, con: duckdb.DuckDBPyConnection) -> None:
@@ -706,6 +769,7 @@ class Engine:
         nothing is read or executed.
         """
         self.plan, self.step_views, self.reject_views = [], {}, {}
+        self._skipped_sources = set()
         self._step_inputs = {}
         self._materialize = materialize
         self._workdir = workdir
@@ -808,6 +872,17 @@ class Engine:
             f"FROM {source_expr} {self._bbox_filter(bbox, crs)}LIMIT {limit}"
         )
 
+    def _resolve_layer(self, layer: int | str) -> OutputLayer:
+        if isinstance(layer, int):
+            if not 0 <= layer < len(self.p.layers):
+                raise ValueError(f"no layer at index {layer}")
+            return self.p.layers[layer]
+        for lyr in self.p.layers:
+            if lyr.layer == layer:
+                return lyr
+        available = [lyr.layer for lyr in self.p.layers]
+        raise ValueError(f"unknown layer '{layer}' (available: {available})")
+
     def preview(
         self,
         limit: int = 50,
@@ -815,8 +890,9 @@ class Engine:
         bbox: tuple[float, float, float, float] | None = None,
         rejects: bool = False,
         sample: int | None = None,
+        layer: int | str = 0,
     ) -> list[dict]:
-        """Up to `limit` rows of the output's first layer, or of the step
+        """Up to `limit` rows of the chosen output layer (default: first), or of the step
         `preview_until_step` (0: the base source), or with `rejects` of that step's rejects.
 
         With `sample`, the chain runs on the first `sample` base features only. Without it a
@@ -843,11 +919,11 @@ class Engine:
                     _ident(prev), self.working_crs, has_geom, bbox, limit
                 )
             else:
-                layer = self.p.layers[0]
-                self._check_mapping(con, prev, layer)
-                final_sql = self._final_select(prev, layer)
+                out_layer = self._resolve_layer(layer)
+                self._check_mapping(con, prev, out_layer)
+                final_sql = self._final_select(prev, out_layer)
                 preview_sql = self._preview_rows_sql(
-                    f"({final_sql})", layer.crs, self.p.has_geometry, bbox, limit,
+                    f"({final_sql})", out_layer.crs, self.p.has_geometry, bbox, limit,
                 )
 
             res = con.execute(preview_sql)
@@ -917,7 +993,8 @@ class Engine:
                 "sources": {},
             }
             if limit is None:
-                ids = [s.id for s in self.p.sources] + [ds.id for ds in self.p.derived_sources]
+                ids = [s.id for s in self.p.sources if s.id not in self._skipped_sources]
+                ids += [ds.id for ds in self.p.derived_sources]
                 result["sources"] = {sid: count(_ident(f"src_{sid}")) for sid in ids}
             return result
 
@@ -958,7 +1035,9 @@ def run_config(
     max_age = reuse_downloads * 60 if reuse_downloads else None
     with src_readers.fresh_downloads(reuse=downloads, max_age=max_age):
         for i, pdef in enumerate(config.pipelines):
-            engine = Engine(pdef, log=log, parquet_multi=multi, pipeline_index=i)
+            engine = Engine(
+                pdef, log=log, parquet_multi=multi, pipeline_index=i, codelists=config.codelists,
+            )
             engine.run(config.output)
             if written is not None:
                 written.extend({"pipeline": pdef.name, **w} for w in engine.written)
@@ -983,18 +1062,22 @@ def preview_config_pipeline(
     log: Callable[[str], None] | None = None,
     sample: int | None = None,
     http: str = "fetch",
+    layer: int | str = 0,
 ) -> list[dict]:
     """Preview one pipeline from a Config (defaults to the first)."""
-    engine = Engine(_config_pipeline(config, pipeline_idx), log=log, pipeline_index=pipeline_idx, http=http)
+    engine = Engine(
+        _config_pipeline(config, pipeline_idx), log=log, pipeline_index=pipeline_idx,
+        http=http, codelists=config.codelists,
+    )
     return engine.preview(
         limit=limit, preview_until_step=preview_until_step, bbox=bbox, rejects=rejects,
-        sample=sample,
+        sample=sample, layer=layer,
     )
 
 
 def plan_config_pipeline(config: Config, pipeline_idx: int = 0) -> list[dict]:
     """The SQL of one pipeline's views (see Engine.sql_plan)."""
-    return Engine(_config_pipeline(config, pipeline_idx)).sql_plan()
+    return Engine(_config_pipeline(config, pipeline_idx), codelists=config.codelists).sql_plan()
 
 
 def count_config_pipeline(
@@ -1006,6 +1089,9 @@ def count_config_pipeline(
     http: str = "fetch",
 ) -> dict:
     """Row counts after each step of one pipeline (see Engine.counts)."""
-    engine = Engine(_config_pipeline(config, pipeline_idx), log=log, pipeline_index=pipeline_idx, http=http)
+    engine = Engine(
+        _config_pipeline(config, pipeline_idx), log=log, pipeline_index=pipeline_idx,
+        http=http, codelists=config.codelists,
+    )
     return engine.counts(limit=limit, bbox=bbox)
 

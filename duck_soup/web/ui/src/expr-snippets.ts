@@ -59,6 +59,7 @@ export const EXPR_SNIPPET_CATEGORIES: ExprSnippetCategory[] = [
       { name: 'CONCAT(a, b)', code: "CONCAT(col1, ' ', col2)", doc: 'Join strings together' },
       { name: 'LOWER(str)', code: 'LOWER(column)', doc: 'Lowercase a string' },
       { name: 'UPPER(str)', code: 'UPPER(column)', doc: 'Uppercase a string' },
+      { name: 'INITCAP(str)', code: 'INITCAP(column)', doc: 'Capitalize the first letter of each word' },
       { name: 'TRIM(str)', code: 'TRIM(column)', doc: 'Strip leading/trailing whitespace' },
       { name: 'LENGTH(str)', code: 'LENGTH(column)', doc: 'Number of characters' },
       { name: 'SUBSTRING(str, start, len)', code: 'SUBSTRING(column, 1, 3)', doc: 'Part of a string (1-based start)' },

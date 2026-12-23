@@ -145,7 +145,10 @@ def _task_http_sample(config: dict, log: Callable[[str], None], partial: dict, p
     from .engine import Engine, _config_pipeline
 
     cfg = load_config_dict(config)
-    return Engine(_config_pipeline(cfg, pipeline_idx), log=log, pipeline_index=pipeline_idx).http_sample_url(step)
+    return Engine(
+        _config_pipeline(cfg, pipeline_idx), log=log, pipeline_index=pipeline_idx,
+        codelists=cfg.codelists,
+    ).http_sample_url(step)
 
 
 def _task_run(
